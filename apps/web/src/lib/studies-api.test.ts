@@ -19,11 +19,12 @@ describe("private study contracts and proxy boundary",()=>{
     for(const detail of ["private@example.test","__proto__","constructor",{secret:"never render"}]) expect(requestError("/research/studies",503,JSON.stringify({detail})).message).toBe("Service temporarily unavailable.");
   });
   it("retains disabled consumer scoring and hides blind-repeat metadata",()=>{
-    expect(studyStatusSchema.safeParse({enabled:true,real_collection_enabled:false,owner:false,consumer_scoring_enabled:true}).success).toBe(false);
+    expect(studyStatusSchema.safeParse({enabled:true,real_collection_enabled:false,owner:false,consumer_scoring_enabled:true,export_min_raters:5}).success).toBe(false);
+    expect(studyStatusSchema.safeParse({enabled:true,real_collection_enabled:false,owner:false,consumer_scoring_enabled:false,export_min_raters:2}).success).toBe(false);
     expect(studyAssignmentSchema.parse({id,expires_at:"time",not_before:"time",repeat:true})).not.toHaveProperty("repeat");
     expect(translate("zh-CN","left")).toBe("更喜欢左侧");
     expect(translate("zh-CN","right")).toBe("更喜欢右侧");
-    for(const key of ["Front-facing","Left-facing","Right-facing","Other pose","Diffuse lighting","Side lighting","Low light","Other lighting","DRAFT","OPEN","PAUSED","CLOSED","SEALED","contributor","rater","custodian","I confirm I am an adult (18+).","I read and understood this version and am participating voluntarily.","I authorize the described private research processing, human ratings and research-derived weights, without commercial or public-display permission.","I confirm this is an authorized test-fixture workflow, not real participant collection."]) expect(translate("zh-CN",key)).not.toBe(key);
+    for(const key of ["Front-facing","Left-facing","Right-facing","Other pose","Diffuse lighting","Side lighting","Low light","Other lighting","DRAFT","OPEN","PAUSED","CLOSED","SEALED","contributor","rater","custodian","I confirm I am an adult (18+).","I read and understood this version and am participating voluntarily.","I authorize the processing, human ratings, model training and uses described in this exact consent version, including any commercial use it states. I do not authorize public display.","I confirm this is an authorized test-fixture workflow, not real participant collection."]) expect(translate("zh-CN",key)).not.toBe(key);
   });
 });
 

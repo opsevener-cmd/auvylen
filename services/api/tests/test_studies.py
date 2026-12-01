@@ -26,7 +26,7 @@ from test_owner import login_owner, owner
 
 BASE = "/api/v1/research/studies"
 TEXT_EN = (
-    "Authorized fixture study. Adults volunteer portraits and independent subjective 1–7 ratings. "
+    "Authorized fixture study. Adults volunteer portraits and independent subjective 1–5 ratings. "
     "Research cloud processing, training and private derived weights only; "
     "no consumer or commercial scoring. "
     "Withdrawal removes images and ratings, revokes exports; "
@@ -34,7 +34,7 @@ TEXT_EN = (
     "Minimal consent, partition and audit evidence remains; no marketing, no identity inference."
 )
 TEXT_ZH = (
-    "这是已获授权的测试研究。仅限成人自愿提供肖像并独立进行主观的1–7分评价。"
+    "这是已获授权的测试研究。仅限成人自愿提供肖像并独立进行主观的1–5分评价。"
     "仅用于私密云端研究处理、训练及研究模型，不用于消费者或商业评分。"
     "可随时撤回并删除照片、评分，撤销导出；已经下载的副本无法远程收回。"
     "保留最少的同意、分区和审计记录，不营销，不推断身份。"
@@ -52,6 +52,7 @@ def key():
 def setup(credits, tmp_path):
     s = credits.client.app.state.settings
     s.study_collection_enabled, s.research_mode = True, True
+    s.study_export_min_raters = 3  # The floor; fixtures stay small.
     s.private_upload_root = tmp_path / "private"
     s.shared_proxy_rate_limits = True
     owner(credits)
@@ -293,7 +294,22 @@ def test_full_fixture_collection_rating_export_and_withdrawal(credits, tmp_path)
     materialize(data, UUID(raw_id), tmp_path / "legacy-export")
     assert (tmp_path / "legacy-export" / next(iter(inventory))).read_bytes() == original
     plan = Collection.model_validate_json((root / "collection.json").read_bytes())
-    assert plan.synthetic and plan.rating_max == 7
+    assert plan.synthetic and plan.rating_max == 5
+    # Aesthetic-trainer handoff: real vote counts, never a distribution made from a mean.
+    with (root / "labels.csv").open() as handle:
+        label_rows = list(csv.reader(handle))
+    assert label_rows[0] == ["image", "subject_id", *(f"votes_{k}" for k in range(1, 6))]
+    assert label_rows[1][2:] == ["0", "0", "1", "1", "1"]
+    from aevyra_inference.aesthetic_checkpoint import DatasetEvidence, rights_failures
+
+    evidence = DatasetEvidence.model_validate_json((root / "plan.json").read_bytes())
+    assert evidence.synthetic and not evidence.commercial_use_permitted
+    assert rights_failures(evidence) == []  # Synthetic: the release gate refuses it separately.
+    with pytest.raises(ValueError, match="Commercial confirmation"):
+        materialize(
+            data, UUID(export), tmp_path / "fixture-commercial", commercial_consents=frozenset("x")
+        )
+    assert not (tmp_path / "fixture-commercial").exists()
     payloads, subjects, labels, _, _ = load_rows(root / "means.csv", root, plan)
     assert len(payloads) == len(set(subjects)) == 1 and labels.tolist() == [4.0]
     assert len(list(csv.DictReader((root / "annotations.csv").open()))) == 3
@@ -486,7 +502,7 @@ def test_holdout_custody_partition_and_seal_are_not_owner_overrides(credits, tmp
             == 200
         )
         login(credits, f"fixture-holdout-rater-{i}")
-        rate(credits, study, i + 4)
+        rate(credits, study, i + 3)
     login_owner(credits)
     assert act(credits, study, "close").status_code == 200
     assert act(credits, study, "seal").status_code == 403
@@ -623,11 +639,11 @@ def test_blind_repeats_are_separate_from_primary_votes(credits, tmp_path):
         assert "repeat" not in assignment  # Do not reveal which assignments are quality checks.
         assert post(credits, f"/{study}/assignments", key()).json()["id"] == assignment["id"]
         aid = assignment["id"]
-        assert post(credits, f"/{study}/assignments/{aid}/rating", {"score": 8}).status_code == 422
+        assert post(credits, f"/{study}/assignments/{aid}/rating", {"score": 6}).status_code == 422
         assert post(credits, f"/{study}/assignments/{aid}/view", key()).status_code == 200
         with credits.sessions.begin() as session:
             session.get(Assignment, UUID(aid)).viewed_at = now() - timedelta(seconds=3)
-        assert post(credits, f"/{study}/assignments/{aid}/rating", {"score": 7}).status_code == 200
+        assert post(credits, f"/{study}/assignments/{aid}/rating", {"score": 5}).status_code == 200
     assert post(credits, f"/{study}/assignments", key()).json() is None
     login_owner(credits)
     quality = credits.client.get(BASE + f"/{study}/quality").json()[0]
@@ -981,3 +997,68 @@ def test_pending_erasures_still_reserve_physical_upload_budget(credits, tmp_path
     login(credits, "fixture-pending-budget")
     assert photo(credits, study).status_code == 429
     assert credits.client.app.state.settings.study_max_photos == 200
+
+
+def test_real_study_consent_must_replace_sample_placeholders(credits, tmp_path):
+    setup(credits, tmp_path)
+    credits.client.app.state.settings.study_real_collection_enabled = True
+    response = post(
+        credits,
+        "",
+        {
+            **key(),
+            "title": "Reviewed real study",
+            "partition": "development",
+            "fixture_only": False,
+        },
+    )
+    assert response.status_code == 201, response.text
+    study = response.json()["id"]
+    body = {
+        **key(),
+        "text_en": TEXT_EN + " Contact [REMOVAL CONTACT].",
+        "text_zh": TEXT_ZH,
+        "contact_en": "Study operator",
+        "contact_zh": "研究负责人",
+        "rights_reference": "rights-review-1",
+    }
+    response = post(credits, f"/{study}/consent", body)
+    assert response.status_code == 422
+    assert response.json()["detail"] == "study_consent_placeholders"
+    body = {**body, **key(), "text_zh": TEXT_ZH + "联系[删除联系方式]。", "text_en": TEXT_EN}
+    assert post(credits, f"/{study}/consent", body).status_code == 422
+    assert (
+        post(credits, f"/{study}/consent", {**body, **key(), "text_zh": TEXT_ZH}).status_code == 200
+    )
+
+
+def test_operator_plan_records_commercial_use_only_for_every_reviewed_consent():
+    from aevyra_api.studies.exports import dataset_plan
+    from aevyra_inference.aesthetic_checkpoint import DatasetEvidence, rights_failures
+
+    manifest = {"export_id": "e", "study_id": "s", "min_raters": 8}
+    consents = {"a" * 64: {"text_en": "x"}, "b" * 64: {"text_en": "y"}, "consent-1": {}}
+    both = frozenset({"a" * 64, "b" * 64})
+    real = {"fixture": False, "reviewer": "owner", "authorization_reference": "review-7"}
+    evidence = DatasetEvidence.model_validate(
+        dataset_plan(manifest, consents, commercial_consents=both, **real)
+    )
+    assert evidence.commercial_use_permitted and not evidence.synthetic
+    assert evidence.adult_age_verification == "documented"
+    assert rights_failures(evidence) == []
+    # Without the operator's confirmation the release gate keeps refusing the dataset.
+    plain = DatasetEvidence.model_validate(
+        dataset_plan(manifest, consents, commercial_consents=frozenset(), **real)
+    )
+    assert rights_failures(plain) == ["commercial_use_not_permitted"]
+    with pytest.raises(ValueError, match="Commercial confirmation"):
+        dataset_plan(manifest, consents, commercial_consents=frozenset({"a" * 64}), **real)
+    with pytest.raises(ValueError, match="--reviewer"):
+        dataset_plan(
+            manifest,
+            consents,
+            fixture=False,
+            reviewer=None,
+            authorization_reference="review-7",
+            commercial_consents=frozenset(),
+        )

@@ -53,6 +53,7 @@ prefer a current reference when they disagree.
 
 **Consented studies (Phase 7A)** (collection workflow, not a scoring model or release)
 - [Phase 7A consented portrait and independent rating studies](phase7a/README.md)
+- [Phase 7A rollout: 1–5 collection target, consent and VPS checklist](phase7a/rollout.md)
 
 **Operations**
 - [Deployment](deployment.md) · [Cloud backups and restoration](cloud-backups.md)

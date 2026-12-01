@@ -496,7 +496,7 @@ select:focus-visible,textarea:focus-visible {outline: 2px solid var(--moss); out
 .study-photo-grid {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px;}
 .study-photo-card {min-width: 0; padding: 16px; border: 1px solid var(--line);}
 .study-photo-card .study-portrait {max-height: 340px;}
-.study-score-grid {display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap: 6px;}
+.study-score-grid {display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: 6px;}
 .study-score {display: flex; min-height: 48px; gap: 8px; align-items: center; justify-content: center; border: 1px solid var(--line-strong); cursor: pointer;}
 .study-score.selected {background: var(--ink); color: var(--paper);}
 .study-score:focus-within {outline: 2px solid var(--brass); outline-offset: 3px;}

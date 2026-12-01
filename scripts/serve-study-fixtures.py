@@ -83,6 +83,7 @@ with tempfile.TemporaryDirectory(prefix="auvylen-study-fixtures-") as temporary:
         native_preview_review_reference="isolated-transport-fixture-no-inference-evidence",
         study_collection_enabled=True,
         study_real_collection_enabled=False,
+        study_export_min_raters=3,  # The browser fixture uses three generated raters.
         shared_proxy_rate_limits=True,
         cors_origins=[os.environ.get("STUDY_FIXTURE_ORIGIN", "http://127.0.0.1:3148")],
         private_upload_root=Path(temporary) / "uploads",

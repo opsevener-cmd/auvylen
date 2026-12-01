@@ -11,7 +11,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 from zipfile import ZIP_STORED, ZipFile
 
-from aevyra_contracts.studies import ExportView
+from aevyra_contracts.studies import STUDY_RATING_MAX, ExportView
 from pydantic import JsonValue
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -34,6 +34,7 @@ from aevyra_api.studies.models import (
 from aevyra_api.studies.service import Studies
 
 MAX_EXPORT = 64 * 1024**2
+LABEL_COLUMNS = ["image", "subject_id", *(f"votes_{k}" for k in range(1, STUDY_RATING_MAX + 1))]
 
 
 def export_view(row: StudyExport) -> ExportView:
@@ -47,7 +48,12 @@ def export_view(row: StudyExport) -> ExportView:
     )
 
 
-def eligible(session: Session, study: Study) -> list[tuple[Photo, list[Assignment]]]:
+def eligible(
+    session: Session, study: Study, *, min_raters: int
+) -> list[tuple[Photo, list[Assignment]]]:
+    """Approved portraits with at least ``min_raters`` independent primary ratings."""
+    if min_raters < 3:
+        raise ValueError("At least three independent raters are required")
     photos = session.scalars(
         select(Photo)
         .join(Member, Photo.member_id == Member.id)
@@ -78,7 +84,7 @@ def eligible(session: Session, study: Study) -> list[tuple[Photo, list[Assignmen
     grouped: dict[UUID, list[Assignment]] = {}
     for rating in ratings:
         grouped.setdefault(rating.photo_id, []).append(rating)
-    return [(p, grouped[p.id]) for p in photos if len(grouped.get(p.id, [])) >= 3]
+    return [(p, grouped[p.id]) for p in photos if len(grouped.get(p.id, [])) >= min_raters]
 
 
 class Exports:
@@ -121,7 +127,7 @@ class Exports:
                     if ("adjusted.csv" in archived.namelist()) != include_adjusted:
                         raise DomainError("study_request_conflict", 409)
                 return export_view(previous)
-            rows = eligible(session, study)
+            rows = eligible(session, study, min_raters=self.data.settings.study_export_min_raters)
             if not rows:
                 raise DomainError("study_no_eligible_data", 409)
             export_id = uuid4()
@@ -220,8 +226,10 @@ class Exports:
         from aevyra_inference.rating_quality import fit_rater_model, reliability
 
         output = BytesIO()
-        means, annotations = StringIO(), StringIO()
-        mw, aw = csv.writer(means), csv.writer(annotations)
+        means, annotations, labels = StringIO(), StringIO(), StringIO()
+        mw, aw, lw = csv.writer(means), csv.writer(annotations), csv.writer(labels)
+        # labels.csv is the aesthetic trainer's input: real vote counts per category.
+        lw.writerow(LABEL_COLUMNS)
         mw.writerow(["image", "subject_id", "rating", "rating_count", "rights_id", "cohort"])
         aw.writerow(["image", "subject_id", "rater_id", "rating", "rights_id", "cohort"])
         rights: dict[str, Rights] = {}
@@ -300,6 +308,13 @@ class Exports:
                 # Metadata snapshot only: browsers never download the source portraits.
                 assert photo.artifact_sha256 is not None
                 private_images[name] = {"photo_id": str(photo.id), "sha256": photo.artifact_sha256}
+                counts = [0] * STUDY_RATING_MAX
+                for a in ratings:
+                    # The database allows a wider legacy range; never clip or rescale a vote.
+                    if a.score is None or not 1 <= a.score <= STUDY_RATING_MAX:
+                        raise DomainError("study_export_scale_mismatch", 409)
+                    counts[a.score - 1] += 1
+                lw.writerow([name, subject, *counts])
                 score = sum(a.score for a in ratings if a.score is not None) / len(ratings)
                 mw.writerow([name, subject, score, len(ratings), right, "not_reported"])
                 label_rows.append((name, subject, len(ratings), right))
@@ -313,7 +328,7 @@ class Exports:
             candidate_files: dict[str, bytes] = {}
             if include_adjusted:
                 model = fit_rater_model(votes)
-                adjusted_labels = model.adjusted(1.0, 7.0)
+                adjusted_labels = model.adjusted(1.0, float(STUDY_RATING_MAX))
                 adjusted = StringIO()
                 writer = csv.writer(adjusted)
                 # Deliberately NOT a drop-in native training table: offsets used every
@@ -353,9 +368,10 @@ class Exports:
                         "shrinkage": model.shrinkage,
                         "adjusted": model.status == "estimated",
                         "components": model.components,
-                        "output_bounds": [1, 7],
+                        "output_bounds": [1, STUDY_RATING_MAX],
                         "clipped_images": sum(
-                            bool(v < 1 or v > 7) for v in model.mean + model.image_effect
+                            bool(v < 1 or v > STUDY_RATING_MAX)
+                            for v in model.mean + model.image_effect
                         ),
                         "residual_dof": model.residual_dof,
                         "offsets": dict(
@@ -384,12 +400,13 @@ class Exports:
                 name="Auvylen consented development collection " + str(study.id),
                 rights=rights,
                 synthetic=study.fixture_only,
-                rating_max=7,
+                rating_max=STUDY_RATING_MAX,
                 encoder_rights_review="Separate encoder review required; commercial use forbidden",
                 annotator_population="Verified voluntary adult raters; repeats excluded",
-                rating_protocol_reference=f"study-export:{export_id}; native 1–7, development only",
+                rating_protocol_reference=f"study-export:{export_id}; 1–5, development only",
             )
             files = {
+                "labels.csv": labels.getvalue().encode(),
                 "means.csv": means.getvalue().encode(),
                 **candidate_files,
                 "annotations.csv": annotations.getvalue().encode(),
@@ -404,7 +421,9 @@ class Exports:
                 "format": "auvylen-study-export-v2",
                 "partition": "development",
                 "independent_external_holdout": False,
-                "native_scale": [1, 7],
+                "native_scale": [1, STUDY_RATING_MAX],
+                "min_raters": min(len(r) for _, r in rows),
+                "aesthetic_labels": "labels.csv",
                 "fixture_only": study.fixture_only,
                 "study_id": str(study.id),
                 "export_id": str(export_id),
@@ -424,7 +443,65 @@ class Exports:
         return output.getvalue(), len(subjects)
 
 
-def materialize(data: Studies, export_id: UUID, destination: Path) -> None:
+def dataset_plan(
+    manifest: dict[str, object],
+    consents: dict[str, dict[str, object]],
+    *,
+    fixture: bool,
+    reviewer: str | None,
+    authorization_reference: str | None,
+    commercial_consents: frozenset[str],
+) -> dict[str, object]:
+    """``plan.json`` for ``aesthetic_train`` (``DatasetEvidence``). Written by the operator CLI,
+    never by the browser export, because it records the operator's own rights review.
+
+    Commercial use is only recorded when the operator names every consent version in the
+    export, each of which they confirmed grants commercial scoring use. A flag alone is not
+    evidence: keep the review that justified it with the private study records.
+    """
+    from aevyra_inference.aesthetic_checkpoint import DatasetEvidence
+
+    versions = {key for key, grant in consents.items() if "text_en" in grant}
+    if commercial_consents and (fixture or commercial_consents != versions):
+        raise ValueError("Commercial confirmation must name exactly the export's consent versions")
+    if not fixture and not (reviewer and authorization_reference):
+        raise ValueError("Real exports need --reviewer and an authorization reference")
+    export_ref = f"study export {manifest['export_id']}"
+    commercial = bool(commercial_consents)
+    evidence = DatasetEvidence(
+        name=f"Auvylen consented study {manifest['study_id']}",
+        license=(
+            "Auvylen participant consent, commercial scoring use confirmed by the operator"
+            if commercial
+            else "Auvylen participant consent; commercial scoring use not confirmed"
+        ),
+        terms_url=f"{export_ref}: consents.json",
+        authorization_reference=authorization_reference or "fixture-only",
+        reviewer=reviewer or "fixture-only",
+        annotator_population=(
+            "Staff-verified voluntary adult raters, independent of the pictured person; "
+            f"at least {manifest['min_raters']} primary ratings per image; repeats excluded"
+        ),
+        adult_subjects_confirmed=True,
+        rating_scale="five ordered categories, 1 (lowest) to 5 (highest)",
+        commercial_use_permitted=commercial,
+        synthetic=fixture,
+        subject_consent_reference=f"{export_ref}: consents.json and receipts.json",
+        # Staff checked each contributor's documented age outside the app before approval.
+        adult_age_verification=None if fixture else "documented",
+    )
+    return evidence.model_dump(mode="json")
+
+
+def materialize(
+    data: Studies,
+    export_id: UUID,
+    destination: Path,
+    *,
+    reviewer: str | None = None,
+    authorization_reference: str | None = None,
+    commercial_consents: frozenset[str] = frozenset(),
+) -> None:
     """Private operator handoff. Lock snapshot/revocation and copy verified images one at a time."""
     if destination.exists() or destination.is_symlink():
         raise ValueError("Use a new private directory")
@@ -491,10 +568,31 @@ def materialize(data: Studies, export_id: UUID, destination: Path) -> None:
                         or name != "images/" + str(photo.id) + ".jpg"
                     ):
                         raise ValueError("Private image unavailable or changed")
+                    member = session.get(Member, photo.member_id)
+                    if (
+                        member is None
+                        or not member.active
+                        or not member.approved
+                        or not member.verification_reference
+                    ):
+                        raise ValueError("Contributor no longer verified")
                     payload = data.store(study).read(study.id, photo.artifact_id)
                     if hashlib.sha256(payload).hexdigest() != ref["sha256"]:
                         raise ValueError("Private image integrity failure")
                     write(name, payload)
+                if "labels.csv" in manifest["sha256"]:
+                    plan = dataset_plan(
+                        manifest,
+                        json.loads(archive.read("consents.json")),
+                        fixture=study.fixture_only,
+                        reviewer=reviewer,
+                        authorization_reference=authorization_reference
+                        or data.settings.study_collection_review_reference,
+                        commercial_consents=commercial_consents,
+                    )
+                    write("plan.json", json.dumps(plan, indent=2, sort_keys=True).encode())
+                elif commercial_consents:
+                    raise ValueError("This export predates aesthetic labels; create a new one")
                 exports.valid(row, study)  # No expiry during materialization.
     except Exception:
         if created:
@@ -502,14 +600,28 @@ def materialize(data: Studies, export_id: UUID, destination: Path) -> None:
         raise
 
 
-def prepare(export_id: UUID, destination: Path) -> None:
+def prepare(
+    export_id: UUID,
+    destination: Path,
+    *,
+    reviewer: str | None = None,
+    authorization_reference: str | None = None,
+    commercial_consents: frozenset[str] = frozenset(),
+) -> None:
     from aevyra_api.config import Settings
     from aevyra_api.database import DependencyChecks
 
     settings = Settings()
     checks = DependencyChecks(settings)
     try:
-        materialize(Studies(checks.sessions, settings), export_id, destination)
+        materialize(
+            Studies(checks.sessions, settings),
+            export_id,
+            destination,
+            reviewer=reviewer,
+            authorization_reference=authorization_reference,
+            commercial_consents=commercial_consents,
+        )
     finally:
         checks.close()
 
@@ -522,5 +634,22 @@ if __name__ == "__main__":
     )
     p.add_argument("--export-id", type=UUID, required=True)
     p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--reviewer", help="Role of the person who reviewed rights (no names)")
+    p.add_argument(
+        "--authorization-reference",
+        help="Opaque review reference; defaults to STUDY_COLLECTION_REVIEW_REFERENCE",
+    )
+    p.add_argument(
+        "--commercial-consent-sha256",
+        action="append",
+        default=[],
+        help="Repeat once per consent version you confirmed grants commercial scoring use",
+    )
     args = p.parse_args()
-    prepare(args.export_id, args.output)
+    prepare(
+        args.export_id,
+        args.output,
+        reviewer=args.reviewer,
+        authorization_reference=args.authorization_reference,
+        commercial_consents=frozenset(args.commercial_consent_sha256),
+    )

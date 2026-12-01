@@ -1,6 +1,13 @@
 # Phase 7A — consented portrait and independent rating studies
 
 This is a collection workflow, **not a new scoring model or a consumer release**.
+
+**2026-12-01 update:** ratings now use the aesthetic model's **1–5** scale, and exports add
+`labels.csv` (vote counts) plus an operator-written `plan.json` for `aesthetic_train`.
+The rollout plan, collection target and open blockers are in [rollout.md](rollout.md);
+the bilingual commercial consent sample is in [consent.md](consent.md); the operator
+steps are in [vps-ops-checklist.md](vps-ops-checklist.md). Passages below describe
+the original 1–7 research design where they say so.
 The [PR #16 peer review](peer-review.md) updates the export and rating diagnostics below.
 It adds `/research/studies` to the merged development baseline `3df2ff1` without
 changing accounts, Credits, existing datasets, checkpoints, model providers or release gates.
@@ -66,8 +73,8 @@ tables. No live database or Codespace migration was executed.
    Age must never be inferred from facial appearance. Pose and lighting are declared,
    not machine-inferred. No ethnicity, identity or protected trait is inferred.
 7. **Independent raters receive randomized private assignments.** No model output or
-   other person's label is shown. Native integers 1–7 use the existing relative-to-average
-   subjective scale, with 4 as average. Raters can skip. Their own photos are excluded.
+   other person's label is shown. Integers 1–5 rate perceived attractiveness relative to
+   average: 1 much less, 3 about average, 5 much more. (The original design used 1–7.) Raters can skip. Their own photos are excluded.
    A person has one active assignment, one primary vote per image and at most one blind
    repeat per image. There is a 15-minute lease and a two-second post-display minimum
    before saving. This is a weak attention heuristic, not proof of human attention.
@@ -75,8 +82,8 @@ tables. No live database or Codespace migration was executed.
    count as independent labels or enter exports. Quality summaries require manual
    review; unusual aesthetic opinions are not automatically excluded.
 8. **Owner closes development collection and exports a stable private snapshot.** Only
-   approved, active contributors and at least three approved independent primary raters
-   per photo are eligible. New v2 browser archives omit portrait bytes; the private
+   approved, active contributors and at least `STUDY_EXPORT_MIN_RATERS` (default 5, floor 3)
+   approved independent primary raters per photo are eligible. New v2 browser archives omit portrait bytes; the private
    operator CLI materializes their verified source files. The archive has native `means.csv`, raw `annotations.csv`,
    `collection.json`, exact consent policies, and a SHA-256 manifest. Pseudonymous global
    person IDs keep the same subject grouped across development studies. Login IDs,
@@ -139,9 +146,16 @@ uv run python -m aevyra_api.studies.exports \
 `private-data/study-run-unique` (the materialized root, **not** its `images` subdirectory),
 `--labels` to its `means.csv`, and `--plan` to its `collection.json`. See
 [the native training protocol](../native-aesthetic/README.md). Fixture exports remain
-`synthetic=true`; they are not real portrait evidence or release candidates. Real
-collections and weights are non-commercial; encoder rights require a separate review.
-Three raters per photo is a collection minimum, not a meaningful model release sample.
+`synthetic=true`; they are not real portrait evidence or release candidates. Studies
+published with the original research consent are non-commercial for good. Commercial
+training needs a consent version that grants it, the operator's per-version confirmation
+in `plan.json`, and the licensing decisions listed in [rollout.md](rollout.md); encoder
+rights require a separate review. Few raters per photo is a collection minimum, not a
+meaningful model release sample.
+
+For the aesthetic distribution model, use `labels.csv` and `plan.json` instead:
+`aesthetic_train --labels RUN/labels.csv --images RUN --plan RUN/plan.json` (see
+[rollout.md](rollout.md#export-and-training-handoff)).
 
 Already downloaded files and in-flight responses cannot be recalled. Offline native
 training cannot enforce live revocation by itself. Operators must register every copy,
