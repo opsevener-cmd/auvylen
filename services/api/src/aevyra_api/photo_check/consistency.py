@@ -118,7 +118,10 @@ def main() -> int:
                 invalid += 1
                 runs.append({"refusal": "invalid JSON"})
                 continue
-            print(f"Gemini call failed: {error.reason} (HTTP {error.status_code})", file=sys.stderr)
+            print(
+                f"Gemini call failed: {error.reason} (HTTP {error.status_code}, {error.detail})",
+                file=sys.stderr,
+            )
             return 1
         spent += service.record_spend(assessment.usage, choice)
         result = assessment.photos[0]

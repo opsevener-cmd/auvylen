@@ -29,19 +29,29 @@ restricted dataset is involved anywhere.
 | Check paid by | Model (setting) | Price per 1M tokens (input / output incl. thinking) |
 | --- | --- | --- |
 | Free checks (signup and weekly) | `GEMINI_MODEL`, default `gemini-3.5-flash-lite` | $0.30 / $2.50 |
-| Credits, and the Owner | `GEMINI_MODEL_ADVANCED`, default `gemini-4-hydrogen` | $1.50 / $7.50 |
+| Credits, and the Owner | `GEMINI_MODEL_ADVANCED`, default `gemini-3.5-flash-lite` | $0.30 / $2.50 |
+
+All checks run on `gemini-3.5-flash-lite` (owner decision 2026-12-02). Gemini 4 Hydrogen was
+the advanced default, but it rejects the `minimal` thinking level and its thinking broke
+checks. The two slots stay, so paid checks can be routed to another model later by setting
+`GEMINI_MODEL_ADVANCED` and its prices; results still carry `advanced: true` for paid checks.
 
 - **Same rules for both.** Both models get the same prompt, safety filter, refusals and quality
   gate. Results from the advanced model show a small "Advanced analysis" / "进阶分析" label,
   and the API returns `advanced: true`.
 - **Per-model cost.** The daily-budget reservation and the final cost use the chosen model's
   prices. The pause threshold is a full five-photo request on the dearer model (about
-  $0.026).
+  $0.018 with both on Flash-Lite).
 - **Thinking level.** Each model starts at the lowest level, `minimal`. If Gemini rejects that
   level with HTTP 400 (nothing is billed), the check retries once at `low`. It never drops
-  thinking control, because a model's default could cost far more.
-- **Verify before relying on it.** The `gemini-4-hydrogen` model ID and its prices come from
-  the owner and were not checked here. Confirm in AI Studio that it is billed on the
+  thinking control, because a model's default could cost far more. Gemini 4 models reject
+  `minimal` and think noticeably at `low`.
+- **Output cap.** `maxOutputTokens` counts thinking *and* the answer. It is
+  2,048 (thinking allowance) + 400 + 800 per photo. A smaller cap made Gemini stop mid-JSON
+  (`finishReason` `MAX_TOKENS`), so every check failed with `invalid_response`. Only tokens
+  actually used are billed; the cap only sets the reservation.
+- **Verify before relying on it.** If you set another advanced model, its ID and prices are
+  not checked here. Confirm in AI Studio that it is billed on the
   Standard paid tier, not a Contributor or preview tier that uses data. Then run the
   consistency check with `--model advanced`.
 
@@ -96,7 +106,8 @@ Credit cost and balance. The old 30-per-day limit is gone. The global daily spen
 
 **Spend cap.** Before each call the API reserves a worst-case cost while holding a row
 lock on the day's budget row:
-- a 5-photo reservation is 4,900 input and 2,550 output tokens, about $0.008;
+- a 5-photo reservation is 4,900 input and 6,448 output tokens, about $0.018 on
+  Flash-Lite;
 - after the call, the real cost from Gemini's token counts replaces the reservation;
 - once the remaining budget can't cover a full 5-photo reservation, checks pause until the
   next UTC day;
@@ -148,8 +159,8 @@ $0.007 on the advanced one.
 | `GEMINI_API_KEY` | empty | Secret. Never commit or paste it into chat |
 | `FREE_HOOK_PAID_TIER_CONFIRMED` | `false` | Set `true` only after checking AI Studio billing |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Free checks. The old name `FREE_HOOK_MODEL` still works |
-| `GEMINI_MODEL_ADVANCED` | `gemini-4-hydrogen` | Checks paid with Credits, and the Owner's |
-| `GEMINI_ADVANCED_PRICE_INPUT_PER_M` / `GEMINI_ADVANCED_PRICE_OUTPUT_PER_M` | `1.50` / `7.50` | Advanced model prices, USD per 1M tokens |
+| `GEMINI_MODEL_ADVANCED` | `gemini-3.5-flash-lite` | Checks paid with Credits, and the Owner's |
+| `GEMINI_ADVANCED_PRICE_INPUT_PER_M` / `GEMINI_ADVANCED_PRICE_OUTPUT_PER_M` | `0.30` / `2.50` | Advanced model prices, USD per 1M tokens |
 | `GEMINI_ADVANCED_THINKING_LEVEL` | `minimal` | Lowest level that gives valid JSON; `low` if needed |
 | `PHOTO_CHECK_FREE_SIGNUP` | `3` | Free checks per account, for life |
 | `PHOTO_CHECK_FREE_WEEKLY` | `1` | Free checks per week (Monday 00:00 UTC reset); `0` turns them off |
@@ -268,10 +279,15 @@ dc exec -T api python -c "import os; k=os.environ.get('GEMINI_API_KEY',''); prin
 
 After fixing `.env.production`, run `dc up -d api` so the container picks it up.
 
-If the first real check fails with `photo_check_provider_failed`, look at the logged
-`status_code`. A 400 usually means the model ID or `thinkingConfig` is not accepted:
-check the model ID in AI Studio, or set `FREE_HOOK_THINKING_LEVEL=` (empty) and run
-`dc up -d api`.
+If a check fails with `photo_check_provider_failed`, look at the logged `error_type`,
+`status_code` and `detail` (Google's `finishReason` or error status, lower-cased):
+- `invalid_response` with `detail` `max_tokens`: the answer was cut off; the output cap is
+  too small for this model.
+- `provider_rejected`, 400, `invalid_argument`: a request setting is not accepted by the
+  model. Check the model ID in AI Studio. Do not empty the thinking level: a model's default
+  (`high` on `gemini-4-hydrogen`) would overrun the output cap and cost far more.
+- `provider_rejected`, 404, `not_found`: the model ID does not exist for this key.
+- 403 / `permission_denied`: wrong key or not a paid-tier project.
 
 **Turn it off immediately:** set `FREE_HOOK_ENABLED=false` in `.env.production`, then
 run `dc up -d api`.
