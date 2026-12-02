@@ -30,6 +30,9 @@ ModelRefusal = Literal[
     "no_person", "multiple_people", "not_a_photo", "appears_under_18", "explicit"
 ]
 APPEARANCE_FIELDS = ("appearance_strengths", "appearance_flattering", "appearance_tips")
+# Upper-case enum words from Google (finishReason, error.status) are safe to log; anything
+# else is dropped so free text from a response never reaches the logs.
+DETAIL_PATTERN = re.compile(r"[A-Z][A-Z_]{1,39}")
 MAX_TIP_CHARS = 120
 # Gemini API keys are printable ASCII tokens: classic "AIza..." keys (39 characters) and the
 # newer "AQ." auth keys (dotted, ~53 characters). HTTP header values must be plain ASCII;
@@ -148,11 +151,29 @@ class ProviderError(Exception):
         reason: Literal["provider_unavailable", "provider_rejected", "invalid_response", "blocked"],
         usage: "Usage | None" = None,
         status_code: int | None = None,
+        detail: str | None = None,
     ) -> None:
         super().__init__(reason)
         self.reason = reason
         self.usage = usage
         self.status_code = status_code
+        # Google's finishReason or error status, lower-cased (e.g. "max_tokens").
+        self.detail = safe_detail(detail)
+
+
+def safe_detail(value: object) -> str | None:
+    if isinstance(value, str) and DETAIL_PATTERN.fullmatch(value):
+        return value.lower()
+    return None
+
+
+def error_status(payload: bytes) -> str | None:
+    """The enum ``error.status`` (e.g. INVALID_ARGUMENT) of a Gemini error body, or None."""
+    try:
+        status = json.loads(payload)["error"]["status"]
+    except (ValueError, TypeError, KeyError):
+        return None
+    return status if isinstance(status, str) and DETAIL_PATTERN.fullmatch(status) else None
 
 
 @dataclass(frozen=True)
@@ -229,7 +250,12 @@ def urllib_transport(
         with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
             return int(response.status), response.read(4 * 1024 * 1024)
     except urllib.error.HTTPError as error:
-        return int(error.code), b""
+        # Kept only so the caller can read the enum error.status; never logged as text.
+        try:
+            body = error.read(64 * 1024)
+        except OSError:
+            body = b""
+        return int(error.code), body
     except (urllib.error.URLError, TimeoutError, OSError):
         raise ProviderError("provider_unavailable") from None
 
@@ -238,14 +264,21 @@ class TokenEstimates:
     """Request-size bounds used for cost reservations; needs no key."""
 
     def max_output_tokens(self, photos: int) -> int:
-        # Technique, appearance and roast text per photo, kept short by the prompt.
-        return 300 + 450 * photos
+        # maxOutputTokens caps response *and* thinking tokens together. The response is
+        # technique, appearance and roast text (Chinese takes roughly twice the tokens of
+        # English); THINKING_ALLOWANCE covers the thinking a model spends even at its lowest
+        # level. Too small a cap ends the JSON early (finishReason MAX_TOKENS) and every
+        # check fails. Only tokens actually used are billed; this bounds the reservation.
+        return THINKING_ALLOWANCE + 400 + 800 * photos
 
     def estimated_input_tokens(self, photos: int) -> int:
         # Instructions and schema, plus 560 tokens per photo at medium resolution, rounded up.
         return 1400 + 700 * photos
 
 
+# Thinking tokens allowed on top of the response. Gemini 4 models reject "minimal" and
+# think noticeably at "low", their lowest level.
+THINKING_ALLOWANCE = 2048
 ESTIMATOR = TokenEstimates()
 # Thinking levels tried from the configured one upwards, lowest first, to keep output tokens
 # (billed) down. A model that rejects a level with HTTP 400 (no tokens billed) is retried once
@@ -337,9 +370,13 @@ class GeminiPhotoQuality(TokenEstimates):
                 break
         self.thinking_used = level
         if status == 429 or status >= 500:
-            raise ProviderError("provider_unavailable", status_code=status)
+            raise ProviderError(
+                "provider_unavailable", status_code=status, detail=error_status(payload)
+            )
         if status != 200:
-            raise ProviderError("provider_rejected", status_code=status)
+            raise ProviderError(
+                "provider_rejected", status_code=status, detail=error_status(payload)
+            )
         return parse_response(payload, len(images))
 
 
@@ -354,14 +391,15 @@ def parse_response(payload: bytes, photos: int) -> Assessment:
         )
     except (ValueError, TypeError, AttributeError):
         raise ProviderError("invalid_response") from None
-    if data.get("promptFeedback", {}).get("blockReason"):
-        raise ProviderError("blocked", usage)
+    block_reason = data.get("promptFeedback", {}).get("blockReason")
+    if block_reason:
+        raise ProviderError("blocked", usage, detail=block_reason)
     try:
         candidate = data["candidates"][0]
-        if candidate.get("finishReason") != "STOP":
+        finish = candidate.get("finishReason")
+        if finish != "STOP":
             raise ProviderError(
-                "blocked" if candidate.get("finishReason") == "SAFETY" else "invalid_response",
-                usage,
+                "blocked" if finish == "SAFETY" else "invalid_response", usage, detail=finish
             )
         text = "".join(
             part.get("text", "")

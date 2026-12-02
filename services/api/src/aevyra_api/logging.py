@@ -26,6 +26,8 @@ class JsonFormatter(logging.Formatter):
                 "dependency": getattr(record, "dependency", None),
                 "status_code": getattr(record, "status_code", None),
                 "error_type": getattr(record, "error_type", exception_type),
+                # Fixed-vocabulary provider detail, e.g. Gemini's finishReason.
+                "detail": getattr(record, "detail", None),
             }
         )
 

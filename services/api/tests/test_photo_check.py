@@ -15,9 +15,11 @@ from aevyra_api.photo_check.consistency import summarize
 from aevyra_api.photo_check.gemini import (
     ENDPOINT,
     ROAST_OFF,
+    THINKING_ALLOWANCE,
     GeminiPhotoQuality,
     ProviderError,
     api_key_problem,
+    error_status,
     parse_response,
     urllib_transport,
 )
@@ -509,8 +511,9 @@ def test_global_budget_pauses_the_check_before_it_can_be_exceeded(credits):
     register(credits.client)
     transport = FakeTransport([ok()])
     # The pause threshold is a full five-photo reservation on the dearer (advanced) model:
-    # 4900 input tokens at $1.50/M plus 2550 output tokens at $7.50/M = 26475 micro-USD.
-    configure(credits, transport, free_hook_daily_budget_usd=Decimal("0.027"))
+    # 4900 input tokens at $1.50/M plus 6448 output tokens (2048 thinking allowance + 400 +
+    # 800 per photo) at $7.50/M = 7350 + 48360 = 55710 micro-USD.
+    configure(credits, transport, free_hook_daily_budget_usd=Decimal("0.056"))
     accept(credits)
     assert submit(credits).status_code == 200
     current = status(credits)
@@ -938,9 +941,9 @@ def test_reservations_and_spend_use_the_chosen_models_prices(credits):
         Decimal("1.50"),
         Decimal("7.50"),
     )
-    # One photo: 2100 input and 750 output tokens reserved.
-    assert service.reservation(ESTIMATOR, 1, default) == 2100 * 0.30 + 750 * 2.50 == 2505
-    assert service.reservation(ESTIMATOR, 1, advanced) == 2100 * 1.50 + 750 * 7.50 == 8775
+    # One photo: 2100 input and 3248 output tokens (thinking allowance included) reserved.
+    assert service.reservation(ESTIMATOR, 1, default) == 2100 * 0.30 + 3248 * 2.50 == 8750
+    assert service.reservation(ESTIMATOR, 1, advanced) == 2100 * 1.50 + 3248 * 7.50 == 27510
     assert service.worst_case_reservation() == service.reservation(ESTIMATOR, 5, advanced)
     from aevyra_api.photo_check.gemini import Usage
 
@@ -1000,3 +1003,36 @@ def test_lowest_thinking_level_first_and_one_step_up_only_on_http_400():
     with pytest.raises(ProviderError, match="invalid_response"):
         provider.assess([b"jpeg"], "en")
     assert len(transport.calls) == 1
+
+
+def test_output_cap_leaves_room_for_thinking_and_a_full_answer():
+    # maxOutputTokens counts thinking too. The old 750-token cap for one photo was used up by
+    # thinking plus Chinese appearance and roast text, so Gemini stopped with MAX_TOKENS.
+    provider = GeminiPhotoQuality(TEST_KEY, HYDROGEN, thinking_level="low")
+    body = provider.request_body([b"jpeg"], "zh-CN", "spicy")
+    cap = body["generationConfig"]["maxOutputTokens"]
+    assert cap == provider.max_output_tokens(1) >= THINKING_ALLOWANCE + 1000
+
+
+def test_provider_failures_carry_a_safe_loggable_detail():
+    truncated = FakeTransport([(200, gemini_reply([photo_json(0)], finish="MAX_TOKENS"))])
+    provider = GeminiPhotoQuality(TEST_KEY, HYDROGEN, thinking_level="low", transport=truncated)
+    with pytest.raises(ProviderError) as caught:
+        provider.assess([b"jpeg"], "en")
+    assert (caught.value.reason, caught.value.detail) == ("invalid_response", "max_tokens")
+
+    google_error = json.dumps(
+        {"error": {"code": 404, "message": "models/x is not found", "status": "NOT_FOUND"}}
+    ).encode()
+    provider = GeminiPhotoQuality(
+        TEST_KEY, HYDROGEN, thinking_level="low", transport=FakeTransport([(404, google_error)])
+    )
+    with pytest.raises(ProviderError) as caught:
+        provider.assess([b"jpeg"], "en")
+    assert (caught.value.status_code, caught.value.detail) == (404, "not_found")
+    assert error_status(google_error) == "NOT_FOUND"
+
+    # Free text, odd casing or missing bodies never become a detail.
+    assert error_status(b"") is None
+    assert error_status(b'{"error": {"status": "key AIzaSecret leaked"}}') is None
+    assert ProviderError("blocked", detail="Prohibited content").detail is None

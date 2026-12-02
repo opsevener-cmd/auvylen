@@ -619,6 +619,7 @@ class PhotoCheckService:
                     "analysis_id": str(analysis_id),
                     "error_type": error.reason,
                     "status_code": error.status_code,
+                    "detail": error.detail,
                 },
             )
             if error.reason == "blocked":
