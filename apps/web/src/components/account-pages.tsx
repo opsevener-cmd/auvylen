@@ -8,6 +8,7 @@ import {z} from "zod";
 import type {Account, CreditProduct} from "@auvylen/contracts";
 import {accountRequest, accountSchema, creditProductsSchema, redemptionSchema, sessionSchema} from "@/lib/account-api";
 import {analysisSchema} from "@/lib/api-schemas";
+import {safeNext} from "@/lib/safe-next";
 
 const inputClass = "mt-2 w-full rounded-md border border-black/20 bg-white p-3";
 const buttonClass = "mt-6 rounded-md bg-[#253e34] px-5 py-3 text-white disabled:opacity-50";
@@ -28,7 +29,7 @@ export function AuthPage({mode}: {mode: "register" | "login"}) {
         await accountRequest(`/auth/${mode}`, sessionSchema, {
           login_identifier: String(form.get("identifier")), password: String(form.get("password")),
         });
-        router.push("/account"); router.refresh();
+        router.push(safeNext(new URLSearchParams(window.location.search).get("next"))); router.refresh();
       } catch (error) {setError(message(error));} finally {setBusy(false);}
     }}>
       <label className="block">{t("Username or email-like identifier")}<input name="identifier" required minLength={3} maxLength={120} autoComplete="username" className={inputClass}/></label>

@@ -42,6 +42,13 @@ back to Windows/WSL or local Docker. No cloud environment or paid server is assu
   user approves pinning it. Never train on distributions derived from mean scores, never
   infer adulthood from appearance, and never enable synthetic checkpoints outside
   development/test.
+- Phase 7A study collection (owner decision 2026-12-02) may gather consented adults'
+  portraits and 1-5 ratings for **commercial** training of the Phase 6 model, only under a
+  published consent version that states commercial use and passed review, with real
+  collection enabled by the operator and a review reference. Age is documented by staff,
+  never inferred. Study data never enters Git, PRs, issues or Actions artifacts. No score is
+  sold until the frozen extractor's commercial licence is decided and the release gate
+  passes. Phase 4B personal models stay non-commercial.
 - Never use SCUT-FBP5500, MEBeauty, the Chicago Face Database or any other dataset that is
   non-commercial, lacks subject consent or may include minors in any production or
   user-facing path, including the photo check. The release gate refuses them
