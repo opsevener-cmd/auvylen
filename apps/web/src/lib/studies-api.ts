@@ -6,7 +6,7 @@ export const studyPhotoSchema: z.ZodType<StudyPhoto> = z.object({id: z.uuid(), r
 export const studySchema: z.ZodType<CollectionStudy> = z.object({id: z.uuid(), title: z.string(), partition: z.enum(["development", "holdout"]), status: z.string(), fixture_only: z.boolean(), retention_days: z.number().int(), can_manage: z.boolean(), can_administer: z.boolean(), consent: z.object({id: z.uuid(), version: z.number().int(), sha256: z.string(), text_en: z.string(), text_zh: z.string(), contact_en: z.string(), contact_zh: z.string(), rights_reference: z.string(), created_at: z.string()}).nullable(), memberships: z.array(member), members: z.array(member), photos: z.array(studyPhotoSchema), seal_sha256: z.string().nullable(), revision: z.number().int(), photo_count: z.number().int(), rating_count: z.number().int()});
 export const studyAssignmentSchema: z.ZodType<StudyAssignment> = z.object({id: z.uuid(), expires_at: z.string(), not_before: z.string()});
 export const studyExportSchema: z.ZodType<StudyExport> = z.object({id: z.uuid(), status: z.string(), sha256: z.string(), images: z.number().int(), subjects: z.number().int(), expires_at: z.string()});
-export const studyStatusSchema = z.object({enabled: z.boolean(), real_collection_enabled: z.boolean(), owner: z.boolean(), consumer_scoring_enabled: z.literal(false)});
+export const studyStatusSchema = z.object({enabled: z.boolean(), real_collection_enabled: z.boolean(), owner: z.boolean(), consumer_scoring_enabled: z.literal(false), export_min_raters: z.number().int().min(3)});
 export const studyErrors: Record<string, string> = {
   study_disabled: "Research collection is disabled. No participant data can be collected.",
   study_fixture_only: "This environment accepts authorized test fixtures only. Do not submit a real participant portrait.",
@@ -33,14 +33,16 @@ export const studyErrors: Record<string, string> = {
   study_upload_attestation: "Confirm that this is your own authorized adult portrait and complete the capture details.",
   study_image_integrity: "The private image failed integrity verification. Contact the study operator.",
   study_assignment_expired: "This assignment expired or is no longer eligible. Request the next portrait.",
-  study_rating_required: "Choose one rating from 1 to 7, or skip the portrait.",
+  study_rating_required: "Choose one rating from 1 to 5, or skip the portrait.",
   study_too_fast: "View the portrait for at least two seconds before saving your rating.",
   study_busy: "Image processing is busy. Wait a moment and retry the same request.",
   study_limit: "The study resource limit has been reached. Contact the operator.",
   study_holdout_not_exportable: "Independent holdout images and labels cannot enter a development export.",
   study_export_close_first: "Close the development study before creating a stable export.",
-  study_no_eligible_data: "No approved portraits have three independent eligible ratings yet.",
+  study_no_eligible_data: "No approved portrait has enough independent eligible ratings yet.",
   study_export_revoked: "This export expired or was revoked. Downloaded copies must not be used.",
   study_export_integrity: "The export failed integrity verification.",
   study_export_limit: "The export exceeds the 64 MiB safety limit. Use a smaller approved study.",
+  study_export_scale_mismatch: "Some saved ratings are outside the 1–5 scale. Start a new study; old ratings are never rescaled.",
+  study_consent_placeholders: "Replace every [bracketed] item in the consent and contact text before publishing a real study.",
 };

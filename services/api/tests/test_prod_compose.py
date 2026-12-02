@@ -119,3 +119,15 @@ def test_caddy_allows_photo_check_uploads():
     upload = routes.split("@preference_upload path", 1)[1].split("\n", 1)[0]
     other = routes.split("@other_requests not path", 1)[1].split("\n", 1)[0]
     assert "/api/v1/photo-check/analyses" in upload and "/api/v1/photo-check/analyses" in other
+
+
+def test_study_collection_flags_reach_the_app_and_default_off():
+    block = COMPOSE.split("x-app-environment: &app-environment", 1)[1].split("\nservices:", 1)[0]
+    assert "STUDY_COLLECTION_ENABLED: ${STUDY_COLLECTION_ENABLED:-false}" in block
+    assert "STUDY_REAL_COLLECTION_ENABLED: ${STUDY_REAL_COLLECTION_ENABLED:-false}" in block
+    assert "STUDY_COLLECTION_REVIEW_REFERENCE: ${STUDY_COLLECTION_REVIEW_REFERENCE:-}" in block
+    # Compose passes an unset reference as "": it must mean "not set", not crash startup.
+    from aevyra_api.config import Settings
+
+    settings = Settings(study_collection_review_reference="")
+    assert settings.study_collection_review_reference is None

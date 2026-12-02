@@ -52,7 +52,7 @@ test("real browser/API study workflow: consent, verification, upload, independen
   await contributor.getByRole("button",{name:"中文",exact:true}).click();
   await contributor.getByLabel("我确认已年满 18 周岁。",{exact:true}).check();
   await contributor.getByLabel("我已阅读并理解本版本，且自愿参与。",{exact:true}).check();
-  await contributor.getByLabel("我同意所述私密研究处理、人工评分及衍生研究模型使用，不授权商业使用或公开展示。",{exact:true}).check();
+  await contributor.getByLabel("我授权本同意书版本中所述的处理、人工评分、模型训练及用途，包括其中说明的任何商业用途。我不授权公开展示。",{exact:true}).check();
   await contributor.getByLabel("我确认这是已获授权的测试流程，不进行真实参与者采集。",{exact:true}).check();
   await contributor.getByRole("button",{name:"同意本版本",exact:true}).click();
   await expect(contributor.getByRole("button",{name:"下载我的同意回执"})).toBeVisible();
@@ -89,7 +89,7 @@ test("real browser/API study workflow: consent, verification, upload, independen
     await rater.goto(`/research/studies?study=${study}`);
     await rater.getByRole("button",{name:"Get a portrait to rate",exact:true}).click();
     await expect(rater.getByRole("img",{name:"Private study portrait",exact:true})).toBeVisible();
-    await rater.getByRole("radio",{name:`Rating ${5+i}`,exact:true}).check();
+    await rater.getByRole("radio",{name:`Rating ${3+i}`,exact:true}).check();
     await expect(rater.getByRole("button",{name:"Save rating and continue",exact:true})).toBeEnabled({timeout:10000});
     await rater.getByRole("button",{name:"Save rating and continue",exact:true}).click();
     await expect(rater.getByText("There are no eligible portraits right now. Staff may still be reviewing submissions.",{exact:true})).toBeVisible();
@@ -129,7 +129,7 @@ test("a new consent version requires fresh checkbox confirmations",async({page,b
   const created=await post(page.request,base,{...command(),title:"Consent version fixture"});
   expect(created.status()).toBe(201);
   const id=(await created.json()).id;
-  const terms={text_en:"Authorized generated fixture research, voluntary adults and native 1–7 ratings. No real collection. Research only; no public display or consumer use. Withdrawal removes data and revokes exports.",text_zh:"这是已获授权的生成素材测试研究，不进行真实参与者采集。仅用于自愿成人研究评分，不公开展示或提供消费者评分。参与者可撤回并删除照片与评分，撤销导出。",contact_en:"Fixture contact only",contact_zh:"测试负责人",rights_reference:"generated-fixtures-only"};
+  const terms={text_en:"Authorized generated fixture research, voluntary adults and independent 1–5 ratings. No real collection. Research only; no public display or consumer use. Withdrawal removes data and revokes exports.",text_zh:"这是已获授权的生成素材测试研究，不进行真实参与者采集。仅用于自愿成人研究评分，不公开展示或提供消费者评分。参与者可撤回并删除照片与评分，撤销导出。",contact_en:"Fixture contact only",contact_zh:"测试负责人",rights_reference:"generated-fixtures-only"};
   expect((await post(page.request,`${base}/${id}/consent`,{...command(),...terms})).status()).toBe(200);
   const code=(await (await post(page.request,`${base}/${id}/action`,{...command(),action:"rotate_invite",reason:"Generated version fixture"})).json()).value;
   expect((await post(page.request,`${base}/${id}/action`,{...command(),action:"open",reason:"Generated version fixture"})).status()).toBe(200);

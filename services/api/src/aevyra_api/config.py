@@ -65,6 +65,8 @@ class Settings(BaseSettings):
         default=None, min_length=3, max_length=200
     )
     study_max_photos: int = Field(default=200, ge=10, le=1000)
+    # Independent primary ratings a portrait needs before export. Three is the floor.
+    study_export_min_raters: int = Field(default=5, ge=3, le=30)
     native_preview_checkpoint: Path | None = None
     native_preview_manifest_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     native_preview_review_reference: str | None = Field(default=None, min_length=1, max_length=200)
@@ -103,7 +105,11 @@ class Settings(BaseSettings):
     free_hook_timeout_seconds: int = Field(default=30, ge=5, le=120)
 
     @field_validator(
-        "aesthetic_model_version", "aesthetic_manifest_sha256", "gemini_api_key", mode="before"
+        "aesthetic_model_version",
+        "aesthetic_manifest_sha256",
+        "gemini_api_key",
+        "study_collection_review_reference",
+        mode="before",
     )
     @classmethod
     def blank_is_unset(cls, value: object) -> object:

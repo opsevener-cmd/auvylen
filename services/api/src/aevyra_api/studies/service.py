@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import secrets
 from datetime import timedelta
 from typing import Literal, cast
@@ -51,6 +52,9 @@ from aevyra_api.studies.models import (
     StudyExport,
     StudyGarbage,
 )
+
+# A bracketed value the sample consent asks the operator to fill in, e.g. "[REMOVAL CONTACT]".
+UNFILLED_PLACEHOLDER = re.compile(r"\[[^\]\n]{2,80}\]")
 
 
 class Studies:
@@ -332,6 +336,12 @@ class Studies:
             study = self.study(session, study_id)
             if study.sealed_at is not None:
                 raise DomainError("study_sealed", 409)
+            if not study.fixture_only and any(
+                UNFILLED_PLACEHOLDER.search(value)
+                for value in (body.text_en, body.text_zh, body.contact_en, body.contact_zh)
+            ):
+                # The sample consent marks every value the operator must supply in brackets.
+                raise DomainError("study_consent_placeholders", 422)
             if self.recorded(
                 session,
                 user,
@@ -431,7 +441,9 @@ class Studies:
             else:
                 from aevyra_api.studies.exports import eligible
 
-                eligible_rows = eligible(session, study)
+                eligible_rows = eligible(
+                    session, study, min_raters=self.settings.study_export_min_raters
+                )
                 rows = [p for p, _ in eligible_rows]
                 ratings = [a for _, votes in eligible_rows for a in votes]
                 if not rows or not ratings:

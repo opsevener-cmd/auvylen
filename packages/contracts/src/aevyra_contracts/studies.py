@@ -1,7 +1,7 @@
 """Study collection contracts. Consent is explicit; native labels are always 1–7."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Final, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -72,8 +72,12 @@ class PhotoReview(Strict):
     reason: str = Field(min_length=3, max_length=200)
 
 
+# Five ordered categories, 1 (lowest) to 5 (highest): the aesthetic model's vote scale.
+STUDY_RATING_MAX: Final = 5
+
+
 class RatingSubmit(Strict):
-    score: int | None = Field(default=None, ge=1, le=7, strict=True)
+    score: int | None = Field(default=None, ge=1, le=STUDY_RATING_MAX, strict=True)
     skip: bool = False
 
 

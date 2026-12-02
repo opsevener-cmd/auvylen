@@ -47,13 +47,14 @@ def token(request: Request) -> str:
 
 
 @router.get("/status")
-def status(request: Request, user: CurrentUser) -> dict[str, bool]:
+def status(request: Request, user: CurrentUser) -> dict[str, bool | int]:
     s = config(request)
     return {
         "enabled": s.study_collection_enabled and s.research_mode,
         "real_collection_enabled": s.study_real_collection_enabled,
         "owner": user.role == "owner",
         "consumer_scoring_enabled": False,
+        "export_min_raters": s.study_export_min_raters,
     }
 
 
