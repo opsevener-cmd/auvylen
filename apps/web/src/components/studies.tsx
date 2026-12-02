@@ -4,10 +4,11 @@ import {useCallback, useEffect, useRef, useState} from "react";
 import {z} from "zod";
 import type {CollectionStudy, StudyAssignment, StudyExport, StudyMember, StudyPhoto, StudyExportRequest} from "@auvylen/contracts";
 import {useI18n} from "./i18n/provider";
-import {accountRequest, csrfToken, requestError} from "@/lib/account-api";
+import {AccountError, accountRequest, csrfToken, requestError, sessionSchema} from "@/lib/account-api";
+import {loginHref} from "@/lib/safe-next";
 import {sendImage, type UploadProgress} from "@/lib/upload";
 import {studyConsentEn, studyConsentZh} from "@/lib/study-consent";
-import {studiesPath as base, studySchema, studyStatusSchema, studyPhotoSchema, studyAssignmentSchema, studyExportSchema} from "@/lib/studies-api";
+import {studiesPath as base, studyErrors, studySchema, studyStatusSchema, studyPhotoSchema, studyAssignmentSchema, studyExportSchema} from "@/lib/studies-api";
 
 const ok = z.record(z.string(), z.unknown());
 const qualitySchema = z.array(z.object({member_id:z.string(),primary_ratings:z.number(),repeat_checks:z.number(),mean_absolute_repeat_difference:z.number().nullable(),automatic_exclusion:z.literal(false)}));
@@ -17,6 +18,60 @@ const statusLabels: Record<string,string> = {DRAFT:"Draft",OPEN:"Collecting",PAU
 const poseLabels: Record<string,string> = {frontal:"Front-facing",left:"Left-facing",right:"Right-facing",other:"Other pose"};
 const lightingLabels: Record<string,string> = {diffuse:"Diffuse lighting",side:"Side lighting",low:"Low light",other:"Other lighting"};
 const command = () => ({idempotency_key: crypto.randomUUID()});
+
+/** Signed out, or an Owner action that needs a sign-in from the last few minutes. */
+function needsSignIn(error: unknown): boolean {
+  return error instanceof AccountError && (error.status === 401 || error.message === studyErrors.study_fresh_signin);
+}
+
+/** Sign in again without leaving the page, so the study, invitation and form input survive. */
+function SignInAgain({done}: {done: () => void}) {
+  const {t} = useI18n();
+  const [identifier, setIdentifier] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    // Prefill the username when the session still exists; a signed-out user just types it.
+    accountRequest("/auth/me", sessionSchema).then(value => {if (active) setIdentifier(value.user.login_identifier);}, () => undefined);
+    return () => {active = false;};
+  }, []);
+  async function submit(event: React.FormEvent) {
+    event.preventDefault(); setBusy(true); setError("");
+    try {
+      await accountRequest("/auth/login", sessionSchema, {login_identifier: identifier, password});
+      setPassword(""); done();
+    } catch (e) {setError(e instanceof Error ? e.message : "Service temporarily unavailable.");}
+    finally {setBusy(false);}
+  }
+  return <form className="study-panel study-form mt-6" onSubmit={submit} aria-labelledby="sign-in-again-heading">
+    <h2 id="sign-in-again-heading">{t("Confirm it's you")}</h2>
+    <p className="text-sm">{t("For safety, study changes need a sign-in from the last few minutes. Enter your password to continue where you left off.")}</p>
+    <label>{t("Username or email-like identifier")}<input value={identifier} onChange={e => setIdentifier(e.target.value)} autoComplete="username" minLength={3} maxLength={120} required /></label>
+    <label>{t("Password")}<input value={password} onChange={e => setPassword(e.target.value)} type="password" autoComplete="current-password" minLength={12} maxLength={128} required /></label>
+    <button className="button-primary" disabled={busy}>{t("Confirm and continue")}</button>
+    {error && <p role="alert">{t(error)}</p>}
+  </form>;
+}
+
+/** Where a participant is in the four-step flow, and what to do next. */
+function ParticipantSteps({current, receipt}: {current: number; receipt?: string}) {
+  const {t} = useI18n();
+  const steps = ["Enter your invitation code", "Read and accept the consent", "Wait for staff verification", "Upload portraits or rate"];
+  const hints = [
+    "Paste the private code you were sent, then press “Read study invitation”.",
+    "Read the consent below, tick each box and press “Accept this consent version”.",
+    "Send the study operator your receipt code. They check your age privately, then this page unlocks. Press “Refresh study status” to check.",
+    "You're verified. Use the upload or rating section below.",
+  ];
+  return <section className="study-panel" aria-labelledby="study-steps-heading">
+    <h2 id="study-steps-heading">{t("Your next step")}</h2>
+    <ol className="mt-4 space-y-2">{steps.map((label, index) => <li key={label} aria-current={index + 1 === current ? "step" : undefined} className={index + 1 === current ? "font-semibold" : index + 1 < current ? "opacity-60" : ""}>{index + 1 < current ? "✓ " : `${index + 1}. `}{t(label)}</li>)}</ol>
+    <p className="mt-4">{t(hints[current - 1])}</p>
+    {current === 3 && receipt && <p className="mt-2 break-all">{t("Receipt code")}: <code>{receipt}</code></p>}
+  </section>;
+}
 
 function StudyImage({endpoint, loaded, failed}: {endpoint: string; loaded?: () => void; failed: (error: Error) => void}) {
   const {t} = useI18n();
@@ -135,6 +190,8 @@ export function StudyWorkspace() {
   const [quality, setQuality] = useState<z.infer<typeof qualitySchema> | null>(null);
   const [audit, setAudit] = useState<z.infer<typeof auditSchema> | null>(null);
   const [limit, setLimit] = useState(12);
+  const [signIn, setSignIn] = useState(false);
+  const retry = useRef<{action: () => Promise<unknown>; detail: boolean} | null>(null);
   const selectedId = useRef<string | null>(null);
   const displayedConsent = useRef<string | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
@@ -162,13 +219,23 @@ export function StudyWorkspace() {
         const id = new URLSearchParams(window.location.search).get("study");
         if (id && z.uuid().safeParse(id).success) {selectedId.current = id; const selected = await accountRequest(`${base}/${id}`, studySchema); if (active && selectedId.current === id) {displayedConsent.current=selected.consent?.id ?? null;setStudy(selected); }}
       }
-    }).catch(e => {if (active) failed(e);});
+    }).catch(e => {if (!active) return; if (needsSignIn(e)) setSignIn(true); else failed(e);});
     return () => {active = false;};
   }, [failed]);
   async function run(action: () => Promise<unknown>, detail = true) {
     if (lock.current) return; lock.current = true; setBusy(true); setError(""); setNotice("");
-    try {await action(); await refresh(detail ? selectedId.current ?? undefined : undefined);}
-    catch (e) {failed(e);} finally {lock.current = false; setBusy(false);}
+    try {await action(); await refresh(detail ? selectedId.current ?? undefined : undefined); retry.current = null;}
+    catch (e) {
+      if (needsSignIn(e)) {retry.current = {action, detail}; setSignIn(true);}
+      else failed(e);
+    } finally {lock.current = false; setBusy(false);}
+  }
+  function signedIn() {
+    setSignIn(false);
+    const pending = retry.current; retry.current = null;
+    // Repeat the action that needed the sign-in; with nothing pending, reload the page data.
+    if (pending) void run(pending.action, pending.detail);
+    else window.location.reload();
   }
   function selected(value: CollectionStudy) {
     selectedId.current = value.id; displayedConsent.current=value.consent?.id ?? null; setIncludeAdjusted(false);
@@ -215,14 +282,25 @@ export function StudyWorkspace() {
   const active = study?.memberships.filter(m => m.active) ?? [];
   const contributor = active.some(m => m.role === "contributor" && m.approved);
   const rater = active.some(m => m.role === "rater" && m.approved);
+  const waiting = active.find(m => !m.approved);
+  const step = !study ? 1 : !active.length ? 2 : waiting && !contributor && !rater ? 3 : 4;
+  const pendingMembers = study?.members.filter(m => m.active && !m.approved).length ?? 0;
+  const ownerNext = !study ? "" : !study.consent ? "Next: publish the consent (open “Publish a new consent version” below)."
+    : study.status === "DRAFT" || study.status === "PAUSED" ? "Next: create an invitation, send the code privately, then press “Open collection”."
+    : study.status === "OPEN" && pendingMembers > 0 ? "Next: verify the participants waiting below (check their age, then enter an opaque reference)."
+    : study.status === "OPEN" ? "Collecting. Approve new portraits below; close collection when you have enough ratings."
+    : "Collection is closed. Create the private development export below.";
   return <section className="study-workspace" aria-labelledby="study-heading">
     <header className="research-heading"><p className="eyebrow">{t("Voluntary research · private by design")}</p><h1 id="study-heading">{t("Human rating studies")}</h1><p>{t("Contribute an authorized adult self-portrait or independent human ratings. Consumer scoring remains disabled; this workflow collects research evidence, not objective judgments about people.")}</p></header>
     <div className="research-notice mt-6" role="note">{t("Collection is disabled by default. Use authorized test fixtures until real collection, consent and processing arrangements have been explicitly reviewed and approved.")}</div>
-    {error && <p ref={alert} tabIndex={-1} className="mt-6" role="alert">{t(error)} <Link className="underline" href="/login">{t("Sign in")}</Link></p>}
+    {signIn && <SignInAgain done={signedIn} />}
+    {signIn && <p className="mt-3 text-sm"><Link className="underline" href={loginHref(typeof window === "undefined" ? "/research/studies" : `${window.location.pathname}${window.location.search}`)}>{t("Or open the full sign-in page")}</Link></p>}
+    {error && <p ref={alert} tabIndex={-1} className="mt-6" role="alert">{t(error)}</p>}
     {notice && <p className="mt-5" role="status">{t(notice)}</p>}
     {!status && !error && <p className="mt-5" role="status">{t("Checking study access…")}</p>}
     {status && !status.enabled && <p className="mt-6">{t("Research collection is disabled. No participant data can be collected.")}</p>}
-    {status && <fieldset disabled={busy} className="study-controls">
+    {status && status.enabled && !(study?.can_administer) && <ParticipantSteps current={step} receipt={waiting?.id} />}
+    {status && <fieldset disabled={busy || signIn} className="study-controls">
       <section className="study-panel"><h2>{t("Your private studies")}</h2><p className="mt-3 text-sm">{t("1. Read the invitation and consent. 2. Obtain staff verification. 3. Submit portraits or rate independently. You can withdraw at any time.")}</p>
         <div className="mt-5 flex flex-wrap gap-3">{studies.map(item => <button className="button-secondary" key={item.id} onClick={() => selected(item)} aria-pressed={study?.id === item.id}>{item.title} · {t(statusLabels[item.status] ?? item.status)}</button>)}</div>
         {!studies.length && <p className="mt-4">{t("No study membership yet. A private invitation is required; no one is enrolled automatically.")}</p>}
@@ -238,7 +316,7 @@ export function StudyWorkspace() {
       </form></details>}
       {study && <section aria-labelledby="selected-study-heading"><h2 className="native-section-title" id="selected-study-heading">{study.title}</h2><button className="button-secondary mt-3" onClick={() => void refresh(study.id).catch(failed)}>{t("Refresh study status")}</button><p className="mt-3">{t(study.partition === "holdout" ? "Independent holdout" : "Development data")} · {t(statusLabels[study.status] ?? study.status)} · {study.fixture_only ? t("Authorized fixtures only") : t("Approved real collection")} · {t("Retention: {days} days", {days: study.retention_days})}</p><p className="text-sm mt-2">{t("{photos} portraits · {ratings} primary human ratings", {photos: study.photo_count, ratings: study.rating_count})}</p>
         {study.can_administer && status.enabled && <section className="study-panel"><h3>{t("Study governance")}</h3><p className="mt-3 text-sm">{t("Publish bilingual consent, create a private invitation, then open collection. A holdout custodian must acknowledge consent first. Closing cancels pending assignments; reopening revokes old exports.")}</p>
-          <div className="mt-5 flex flex-wrap gap-3">{["rotate_invite","open","pause","close"].map(name => <button className="button-secondary" key={name} onClick={() => void action(name)}>{t({rotate_invite:"Create or rotate invitation",open:"Open collection",pause:"Pause collection",close:"Close collection"}[name]!)}</button>)}</div>
+          <p className="mt-4 font-semibold" role="status">{t(ownerNext)}</p><div className="mt-5 flex flex-wrap gap-3">{["rotate_invite","open","pause","close"].map(name => <button className="button-secondary" key={name} onClick={() => void action(name)}>{t({rotate_invite:"Create or rotate invitation",open:"Open collection",pause:"Pause collection",close:"Close collection"}[name]!)}</button>)}</div>
           {issued && <div role="status" className="mt-5"><p>{t("Copy this code now. It is shown once and never written to the audit log.")}</p><code className="break-all">{issued}</code><button className="button-secondary mt-3" onClick={() => {setInvite(issued); setNotice("Invitation selected for this session.");}}>{t("Use this invitation in this session")}</button><button className="button-secondary mt-3" onClick={() => setIssued("")}>{t("Hide private invitation")}</button></div>}
           <details className="mt-6"><summary>{t("Publish a new consent version")}</summary><p className="mt-3 text-sm">{t("The sample is a starting point, not legal approval. State purpose, processors and locations, permissions for portraits, annotations and research weights, risks, removal contact, retention and limits of deleting derived models. New versions pause collection and require fresh consent for new work.")}</p><form className="study-form mt-4" onSubmit={e => {e.preventDefault(); void run(() => accountRequest(`${base}/${study.id}/consent`, ok, {...command(),text_en:textEn,text_zh:textZh,contact_en:contactEn,contact_zh:contactZh,rights_reference:rights}));}}>
             <label>{t("Consent text · English")}<textarea rows={8} value={textEn} onChange={e => setTextEn(e.target.value)} minLength={100} maxLength={12000} required /></label><label>{t("Consent text · 简体中文")}<textarea rows={8} value={textZh} onChange={e => setTextZh(e.target.value)} minLength={50} maxLength={12000} required /></label>

@@ -146,9 +146,9 @@ Code and process items that must change or be decided first. Each is a release b
    weights are Apache-2.0, but they were trained on ImageNet-1k, whose image terms are
    research-only; get a documented decision on commercial use of the frozen extractor
    before selling scores. A consented dataset does not settle this.
-5. **Policy wording.** [README.md](README.md) and `AGENTS.md` describe study data and
-   custom models as non-commercial. Once the Owner authorizes commercial collection, update
-   them in a reviewed change so policy matches the consent.
+5. **Policy wording.** Done 2026-12-02: the Owner authorized commercial collection, and
+   README.md and `AGENTS.md` now match the commercial consent. Phase 4B personal models stay
+   non-commercial.
 6. **Withdrawal after training.** The consent promises that a released model trained on a withdrawn
    person is taken out of use within N days. Decide N, keep a model-lineage and copy
    register, and accept that replacing the model needs data still within retention.

@@ -324,6 +324,13 @@ unchanged. Owner product usage is free, while bounded resource and provider poli
 
 ## Consented human rating studies (Phase 7A)
 
-The new private `/research/studies` workflow is disabled by default and verified with
+The private `/research/studies` workflow is disabled by default and verified with
 authorized generated fixtures only. See [the implementation, privacy and release report](docs/phase7a/README.md).
-Consumer scoring and real participant collection remain disabled.
+
+On 2026-12-02 the Owner authorized **commercial** collection: consented adults' portraits
+and 1-5 ratings may train the Phase 6 model behind Auvylen's paid score, but only under a
+published consent version that states commercial use and passed review. Real collection
+stays off until the operator sets `STUDY_REAL_COLLECTION_ENABLED=true` with a review
+reference ([rollout](docs/phase7a/rollout.md#before-real-collection)). Consumer scoring
+stays disabled until a checkpoint passes the release gate and the frozen extractor's
+commercial licence is decided.
