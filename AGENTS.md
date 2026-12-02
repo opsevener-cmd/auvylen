@@ -50,8 +50,9 @@ back to Windows/WSL or local Docker. No cloud environment or paid server is assu
 - Photo check (owner decisions, 2026-11-25 and 2026-11-27; see docs/photo-check.md). It gives
   photo-technique feedback plus appearance feedback, on the Gemini API Standard paid tier only
   (never the free or Contributor tier).
-  - Two models: free checks use `GEMINI_MODEL` (default `gemini-3.5-flash-lite`); checks paid
-    with Credits, and the Owner's, use `GEMINI_MODEL_ADVANCED` (default `gemini-4-hydrogen`).
+  - Two model slots: free checks use `GEMINI_MODEL`; checks paid with Credits, and the
+    Owner's, use `GEMINI_MODEL_ADVANCED`. Both default to `gemini-3.5-flash-lite` (owner
+    decision 2026-12-02, after Gemini 4 Hydrogen's thinking limits broke checks).
     Both get the same prompt, safety rules, refusals and quality gate. Budget reservations and
     spend use the chosen model's own token prices, and the lowest thinking level that returns
     valid JSON, to keep output cost down.
