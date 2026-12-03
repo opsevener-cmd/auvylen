@@ -1,0 +1,15 @@
+DINOv2 ViT-S/14 pretrained visual feature extractor
+Source weights: https://dl.fbaipublicfiles.com/dinov2/dinov2_vits14/dinov2_vits14_pretrain.pth
+Source SHA-256: b938bf1bc15cd2ec0feacfe3a1bb553fe8ea9ca46a7e1d8d00217f29aef60cd9 (88,283,115 bytes)
+Authors: Meta Platforms, Inc. and affiliates (Oquab et al., "DINOv2: Learning Robust Visual
+Features without Supervision", arXiv:2304.07193)
+Licence: the upstream repository github.com/facebookresearch/dinov2 states that "DINOv2 code
+and model weights are released under the Apache License 2.0". Copyright (c) Meta Platforms,
+Inc. and affiliates.
+Model definition used for conversion: timm 1.0.30 vit_small_patch14_dinov2 (Apache-2.0).
+Modifications by Auvylen: positional embedding resampled from 37x37 to 16x16 for 224x224
+input, unused mask token dropped, classifier-free embedding head returning the final-norm
+CLS token concatenated with the mean patch token, exported to ONNX opset 17. The network is
+frozen; no weights were fine-tuned.
+This notice concerns the extractor only. It grants no rights to photographs, ratings or
+datasets used with it.

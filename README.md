@@ -332,5 +332,5 @@ and 1-5 ratings may train the Phase 6 model behind Auvylen's paid score, but onl
 published consent version that states commercial use and passed review. Real collection
 stays off until the operator sets `STUDY_REAL_COLLECTION_ENABLED=true` with a review
 reference ([rollout](docs/phase7a/rollout.md#before-real-collection)). Consumer scoring
-stays disabled until a checkpoint passes the release gate and the frozen extractor's
-commercial licence is decided.
+stays disabled until a checkpoint passes the release gate. The paid score uses the DINOv2
+ViT-S/14 extractor (Apache-2.0 weights, [details](docs/pretrained-representation.md)).

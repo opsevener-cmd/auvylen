@@ -112,9 +112,12 @@ reasons are a fixed vocabulary: `disabled`, `checkpoint_not_configured`,
 `checkpoint_missing`, `checkpoint_integrity_failure`, `validation_gate_failed`,
 `extractor_unavailable`, `ready`.
 
-Engine metadata is always `commercial_allowed=false`, `research_allowed=true`. Execution uses
-`EngineRegistry` with `purpose="research"`. Commercial use would need separate licence evidence
-for the dataset, the extractor weights and the photographs. A flag is not that evidence.
+Real-data checkpoints also need a commercially licensed extractor: MobileNet (ImageNet-1k
+training data) is refused with `extractor_not_commercial`; DINOv2 ViT-S/14 (Apache-2.0
+weights) and the handcrafted baseline pass. Engine metadata reports `commercial_allowed=true`
+only for a released checkpoint on real data whose consent, age and licence evidence passes,
+built on such an extractor; otherwise `false`. `research_allowed=true`. Execution uses
+`EngineRegistry` with `purpose="research"`. The flag records evidence; it is not legal advice.
 
 ## Privacy, authorization and safety
 
@@ -147,7 +150,7 @@ for the dataset, the extractor weights and the photographs. A flag is not that e
    `authorization_reference`, `reviewer`, `annotator_population`,
    `adult_subjects_confirmed: true`, `rating_scale`, `commercial_use_permitted`,
    `synthetic: false`.
-3. Install the reviewed MobileNet weights (`docs/pretrained-representation.md`), then:
+3. Install the reviewed DINOv2 graph (`docs/pretrained-representation.md`), then:
 
    ```bash
    uv run python -m aevyra_inference.aesthetic_train \

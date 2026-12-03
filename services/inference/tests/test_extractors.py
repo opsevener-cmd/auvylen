@@ -95,3 +95,30 @@ def test_real_mobilenet_batch_single_determinism_and_changed_pixels(pretrained_r
         extractor.extract_batch([payloads[0]] * 9)
     with pytest.raises(ValueError, match="Image size limit"):
         extractor.extract_batch([b"x" * (10 * 1024 * 1024 + 1)])
+
+
+def test_dinov2_is_commercial_evidence_but_fails_closed_until_its_graph_is_pinned(tmp_path):
+    from aevyra_inference.extractors import (
+        DINOV2,
+        DINOV2_FILE,
+        commercial_extractor,
+        dimension,
+        pinned,
+    )
+
+    assert dimension(DINOV2) == 768
+    assert manifest(DINOV2)["commercial_use"] is True
+    assert manifest(MOBILENET)["commercial_use"] is False
+    assert commercial_extractor(DINOV2) and not commercial_extractor(MOBILENET)
+    name, sha, _ = pinned(DINOV2)
+    assert name == DINOV2_FILE
+    (tmp_path / DINOV2_FILE).write_bytes(b"unreviewed graph")
+    if sha is None:
+        assert not availability(DINOV2, tmp_path)[0]
+        with pytest.raises(ValueError, match="not pinned"):
+            verified_weights(tmp_path, DINOV2)
+    else:
+        with pytest.raises(ValueError, match="unavailable"):
+            verified_weights(tmp_path, DINOV2)
+    with pytest.raises(ValueError, match="Unknown"):
+        commercial_extractor("unreviewed")
