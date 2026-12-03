@@ -41,6 +41,8 @@ class User(Timestamped, Base):
     role: Mapped[str] = mapped_column(String(16), default="user", server_default="user")
     password_hash: Mapped[str] = mapped_column(String(255))
     disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Set once by account erasure; the row stays as a pseudonymous tombstone.
+    erased_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class AccountSession(Base):

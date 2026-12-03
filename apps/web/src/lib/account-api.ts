@@ -1,4 +1,4 @@
-import type {Account, CreditProduct, RedemptionResult} from "@auvylen/contracts";
+import type {Account, AccountDeleteResult, CreditProduct, RedemptionResult} from "@auvylen/contracts";
 import {z} from "zod";
 import {studyErrors} from "./studies-api";
 import {analysisSchema} from "./api-schemas";
@@ -15,6 +15,7 @@ export const creditProductsSchema: z.ZodType<CreditProduct[]> = z.array(z.object
   slug: z.string(), name: z.string(), credit_cost: credits, available: z.boolean(),
 }));
 export const redemptionSchema: z.ZodType<RedemptionResult> = z.object({credits_added: credits, balance: credits});
+export const accountDeleteSchema: z.ZodType<AccountDeleteResult> = z.object({erased: z.literal(true), photos_deleted: z.boolean()});
 export const sessionSchema = z.object({
   user: z.object({public_user_id: z.string(), login_identifier: z.string(), role: z.enum(["user", "owner"])}), csrf_token: z.string(),
 });
@@ -97,6 +98,15 @@ export function requestError(path: string, status: number, responseBody = ""): A
       if (detail === "Research access required") return new AccountError(status, "Research permission is not enabled for this account.");
       if (detail === "CSRF validation failed") return new AccountError(status, "Request verification expired or failed. Refresh this page and try again.");
       if (detail === "Request origin rejected") return new AccountError(status, "Request origin rejected. Open the private Codespaces URL directly and retry.");
+    }
+    if (path === "/account/delete") {
+      const deletion: Record<number, string> = {
+        403: "Password is incorrect, or this account cannot be deleted. Reload and try again.",
+        409: "This account has already been deleted.",
+        422: "Enter your password and type DELETE to confirm.",
+        429: "Too many attempts. Please try again later.",
+      };
+      return new AccountError(status, deletion[status] ?? "Service temporarily unavailable.");
     }
     const messages: Record<number, string> = {
       400: "Code is invalid, expired or already used.", 401: "Sign in required or invalid credentials.",

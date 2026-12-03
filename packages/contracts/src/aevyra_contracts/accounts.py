@@ -34,6 +34,20 @@ class SessionView(BaseModel):
     csrf_token: str
 
 
+class AccountDeleteRequest(BaseModel):
+    """Self-service erasure. Uploaded photos are kept unless delete_photos is true."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    password: str = Field(min_length=1, max_length=128)
+    confirmation: Literal["DELETE"]
+    delete_photos: bool = Field(default=False, strict=True)
+
+
+class AccountDeleteView(BaseModel):
+    erased: Literal[True]
+    photos_deleted: bool
+
+
 class RedeemRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     code: str = Field(min_length=1, max_length=40)

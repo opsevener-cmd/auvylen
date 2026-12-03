@@ -285,6 +285,7 @@ def test_incremental_migration_preserves_accounts_ledger_and_private_models(tmp_
                 ]
                 if table == "users":
                     assert all(row.pop("role") == "user" for row in current)
+                    assert all(row.pop("erased_at") is None for row in current)
                 if table == "preference_images":
                     # Existing photographs keep their meaning: annotation, never prediction-only.
                     assert current and all(row.pop("purpose") == "annotation" for row in current)
@@ -448,25 +449,25 @@ def test_pr1_owner_upgrade_preserves_password_and_distinguishes_free_funding():
     with postgres_services(revision="0007_owner_role") as (sessions, *_):
         hashed = HASHER.hash(PASSWORD)
         with sessions.begin() as session:
-            owner = User(
-                public_user_id="usr_" + uuid4().hex,
-                login_identifier="owner_god",
-                role="owner",
-                password_hash=hashed,
-            )
-            session.add(owner)
-            session.flush()
-            wallet = Wallet(user_id=owner.id)
+            # Raw SQL: the ORM model has columns added after 0007 (for example erased_at).
+            owner_id = session.execute(
+                text(
+                    "INSERT INTO users(id,public_user_id,login_identifier,role,password_hash) "
+                    "VALUES (:id,:public,'owner_god','owner',:hash) RETURNING id"
+                ),
+                {"id": uuid4(), "public": "usr_" + uuid4().hex, "hash": hashed},
+            ).scalar_one()
+            wallet = Wallet(user_id=owner_id)
             session.add(wallet)
             session.flush()
             free = Analysis(
-                user_id=owner.id,
+                user_id=owner_id,
                 credit_request_key="pr1-free",
                 scoring_engine_slug="mock",
                 status="FAILED",
             )
             paid = Analysis(
-                user_id=owner.id,
+                user_id=owner_id,
                 credit_request_key="prior-paid",
                 scoring_engine_slug="mock",
                 status="FAILED",
@@ -492,7 +493,7 @@ def test_pr1_owner_upgrade_preserves_password_and_distinguishes_free_funding():
                 key=f"analysis:{paid.id}",
                 metadata={"product_slug": "aevyra-test-analysis"},
             )
-            owner_id, free_id, paid_id = owner.id, free.id, paid.id
+            free_id, paid_id = free.id, paid.id
         with sessions() as session:
             bind = session.get_bind()
         config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))

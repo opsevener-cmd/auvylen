@@ -6,7 +6,7 @@ import {useEffect, useState} from "react";
 import {useRouter} from "next/navigation";
 import {z} from "zod";
 import type {Account, CreditProduct} from "@auvylen/contracts";
-import {accountRequest, accountSchema, creditProductsSchema, redemptionSchema, sessionSchema} from "@/lib/account-api";
+import {accountDeleteSchema, accountRequest, accountSchema, creditProductsSchema, redemptionSchema, sessionSchema} from "@/lib/account-api";
 import {analysisSchema} from "@/lib/api-schemas";
 import {safeNext} from "@/lib/safe-next";
 
@@ -92,7 +92,37 @@ export function AccountPage({historyOnly = false, showAnalyses = false}: {histor
       catch (error) {setLogoutError(message(error));}
     }}>{t("Sign out")}</button>}
     {logoutError && <p role="alert" className="mt-4">{t(logoutError)}</p>}
+    {!historyOnly && account.user.role === "user" && <DeleteAccount/>}
   </section>;
+}
+
+function DeleteAccount() {
+  const {t} = useI18n();
+  const router = useRouter();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  return <details className="mt-14 rounded-md border border-red-200 p-5">
+    <summary className="cursor-pointer text-lg">{t("Delete account")}</summary>
+    <p className="mt-4">{t("This permanently deletes your username, password, Credits balance and test records (photo checks and analysis results). You will be signed out and cannot recover the account.")}</p>
+    <p className="mt-3">{t("Photos you uploaded voluntarily (study portraits and personal research images) are kept unless you tick the box below. Kept photos are still removed when their retention period ends.")}</p>
+    <form className="mt-5 max-w-md" onSubmit={async event => {
+      event.preventDefault(); setBusy(true); setError("");
+      const form = new FormData(event.currentTarget);
+      try {
+        await accountRequest("/account/delete", accountDeleteSchema, {
+          password: String(form.get("password")), confirmation: String(form.get("confirmation")),
+          delete_photos: form.get("delete_photos") === "on",
+        });
+        router.push("/"); router.refresh();
+      } catch (error) {setError(message(error)); setBusy(false);}
+    }}>
+      <label className="block">{t("Password")}<input name="password" type="password" required maxLength={128} autoComplete="current-password" className={inputClass}/></label>
+      <label className="mt-4 block">{t("Type DELETE to confirm")}<input name="confirmation" required pattern="DELETE" autoComplete="off" spellCheck={false} className={inputClass}/></label>
+      <label className="mt-4 flex items-start gap-3"><input name="delete_photos" type="checkbox" className="mt-1"/><span>{t("I agree to also delete the photos I uploaded")}</span></label>
+      <button disabled={busy} className="mt-6 rounded-md bg-red-700 px-5 py-3 text-white disabled:opacity-50">{t("Permanently delete my account")}</button>
+    </form>
+    {error && <p role="alert" className="mt-5">{t(error)}</p>}
+  </details>;
 }
 
 function RedeemForm({onRedeemed}: {onRedeemed: (balance: number) => void}) {

@@ -23,6 +23,11 @@ class UserStatusCommand(AdminCommand):
     disabled: bool = Field(strict=True)
 
 
+class UserEraseCommand(AdminCommand):
+    # The Owner retypes the target's public ID; a mismatch is rejected server-side.
+    confirm_public_user_id: str = Field(min_length=4, max_length=40)
+
+
 class ResearchAccessCommand(AdminCommand):
     enabled: bool = Field(strict=True)
 

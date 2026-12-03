@@ -5,6 +5,8 @@ from typing import Annotated, cast
 from uuid import UUID
 
 from aevyra_contracts.accounts import (
+    AccountDeleteRequest,
+    AccountDeleteView,
     AccountView,
     Credentials,
     CreditAnalysisRequest,
@@ -17,6 +19,7 @@ from aevyra_contracts.accounts import (
     WalletView,
 )
 from aevyra_contracts.commercial import AnalysisResultView, AnalysisView, EmptyRequest
+from argon2.exceptions import VerificationError
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -24,6 +27,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from aevyra_api.accounts import (
     COOKIE,
     CSRF_COOKIE,
+    HASHER,
     AccountService,
     RateLimiter,
     csrf_token,
@@ -36,6 +40,7 @@ from aevyra_api.credits.analysis import CreditAnalysisService
 from aevyra_api.credits.codes import redeem
 from aevyra_api.credits.models import CreditTransaction, User, Wallet
 from aevyra_api.entitlements import credit_cost
+from aevyra_api.erasure import AccountErasure
 
 router = APIRouter(prefix="/api/v1", tags=["accounts and Credits"])
 
@@ -155,6 +160,26 @@ def logout(
     response.delete_cookie(COOKIE, path="/")
     response.headers["Cache-Control"] = "no-store"
     return {"logged_out": True}
+
+
+@router.post("/account/delete", response_model=AccountDeleteView, dependencies=[Depends(csrf)])
+def delete_account(
+    body: AccountDeleteRequest, request: Request, response: Response, user: CurrentUser
+) -> AccountDeleteView:
+    """Erase the signed-in account after re-entering its password."""
+    rate(request, "account_delete", 5, user.public_user_id)  # throttles password guessing
+    if user.role != "user":
+        raise DomainError("The Owner account cannot be deleted", 403)
+    try:
+        HASHER.verify(user.password_hash, body.password)
+    except VerificationError:
+        raise DomainError("Password is incorrect", 403) from None
+    result = AccountErasure(sessions(request), config(request)).erase_self(
+        user.id, delete_photos=body.delete_photos
+    )
+    response.delete_cookie(COOKIE, path="/")
+    response.headers["Cache-Control"] = "no-store"
+    return AccountDeleteView(erased=True, photos_deleted=bool(result["photos_deleted"]))
 
 
 @router.get("/account", response_model=AccountView)

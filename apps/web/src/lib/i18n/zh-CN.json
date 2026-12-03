@@ -1176,5 +1176,19 @@
   "No study is open right now. Check back later.": "目前没有开放中的研究，请稍后再来。",
   "Publish the consent, then open collection. Closing cancels pending assignments; reopening revokes old exports.": "先发布同意书，再开放采集。关闭会取消待完成的评分任务；重新开放会撤销旧的导出。",
   "Rate portraits as Owner": "以负责人身份评分",
-  "{count} photos selected": "已选择 {count} 张照片"
+  "{count} photos selected": "已选择 {count} 张照片",
+  "Delete account": "注销账户",
+  "This permanently deletes your username, password, Credits balance and test records (photo checks and analysis results). You will be signed out and cannot recover the account.": "这将永久删除你的用户名、密码、积分余额和测试记录（照片检测与分析结果）。你会被退出登录，账户无法恢复。",
+  "Photos you uploaded voluntarily (study portraits and personal research images) are kept unless you tick the box below. Kept photos are still removed when their retention period ends.": "你自愿上传的照片（研究肖像和个人研究图片）默认会保留，除非你勾选下方选项。保留的照片仍会在保存期限到期后删除。",
+  "Type DELETE to confirm": "输入 DELETE 以确认",
+  "I agree to also delete the photos I uploaded": "我同意同时删除我上传的照片",
+  "Permanently delete my account": "永久注销我的账户",
+  "Password is incorrect, or this account cannot be deleted. Reload and try again.": "密码不正确，或此账户无法注销。请刷新后重试。",
+  "This account has already been deleted.": "此账户已被注销。",
+  "Enter your password and type DELETE to confirm.": "请输入密码并输入 DELETE 以确认。",
+  "Deletes the username, password, sessions, Credits balance and test records. Uploaded photos are kept: only the account holder can agree to delete them. Ledger and audit history stay, without the username. This cannot be undone.": "将删除用户名、密码、登录会话、积分余额和测试记录。上传的照片会保留：只有账户本人可以同意删除。账本和审计记录会保留，但不含用户名。此操作无法撤销。",
+  "Type the user ID to confirm": "输入用户 ID 以确认",
+  "Delete account {name}": "注销账户 {name}",
+  "deleted": "已注销",
+  "public user id": "用户 ID"
 }

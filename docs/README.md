@@ -23,7 +23,7 @@ prefer a current reference when they disagree.
 - [Brand rename compatibility](brand-rename.md): identifiers that must not be renamed
 
 **Accounts, Credits and commerce**
-- [Accounts](accounts.md) · [Owner account and administration](owner-account.md)
+- [Accounts](accounts.md) · [Account deletion](account-erasure.md) · [Owner account and administration](owner-account.md)
 - [Credit ledger](credits.md) · [Redemption codes](redemption-codes.md)
 - [Payments](payments.md) · [Order lifecycle](order-lifecycle.md)
 
