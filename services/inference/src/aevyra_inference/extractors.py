@@ -35,10 +35,10 @@ DINOV2_SOURCE = "https://dl.fbaipublicfiles.com/dinov2/dinov2_vits14/dinov2_vits
 DINOV2_SOURCE_SHA256 = "b938bf1bc15cd2ec0feacfe3a1bb553fe8ea9ca46a7e1d8d00217f29aef60cd9"
 DINOV2_SOURCE_BYTES = 88_283_115
 DINOV2_CODE_REVISION = "timm 1.0.30 vit_small_patch14_dinov2, img_size 224"
-# The converted graph is pinned after the first reviewed export on the cloud host (see
-# docs/pretrained-representation.md). Until then the extractor reports unavailable.
-DINOV2_SHA256: str | None = None
-DINOV2_BYTES: int | None = None
+# Converted graph from the first reviewed export on the cloud host (2026-12-03): ONNX vs
+# PyTorch max abs difference 6.88e-05 (tolerance 1e-4). See docs/pretrained-representation.md.
+DINOV2_SHA256: str | None = "db8d8f8f7ba5c50fed8c3595481ab112e9be2939ef80e419be00f23baa813762"
+DINOV2_BYTES: int | None = 86_650_559
 DINOV2_DIMENSION = 768
 
 # Whether the extractor's own weight licence allows a paid product. Evidence, not a switch:

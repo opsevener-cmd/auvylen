@@ -115,10 +115,11 @@ input. About 4.6 GFLOPs per image, roughly 0.3–0.6 s on one VPS core.
 The Apache-2.0 weight licence covers the extractor only. It grants no rights to the photos
 or ratings; those need the consent, age and licence evidence the release gate checks.
 
-**Pinning.** The converted graph's SHA-256 is pinned after its first reviewed export
-(`DINOV2_SHA256` in `extractors.py` and `DINOV2_EXPORT_SHA` in the export script). Until
-then the extractor reports unavailable. The export compares ONNX Runtime with PyTorch on a
-fixed tensor (tolerance 1e-4) and prints the graph hash and size.
+**Pinning.** The first reviewed export on the cloud host (2026-12-03) produced
+**86,650,559** bytes, SHA-256 `db8d8f8f7ba5c50fed8c3595481ab112e9be2939ef80e419be00f23baa813762`, with ONNX Runtime matching PyTorch to a maximum absolute
+difference of 6.88e-05 (tolerance 1e-4). Both `DINOV2_SHA256` in `extractors.py` and
+`DINOV2_EXPORT_SHA` in the export script pin it; a later export must reproduce these bytes
+or fail. The comparison validates conversion on a fixed synthetic tensor, not accuracy.
 
 **Export on the VPS** (isolated container; nothing installed on the host or in app images):
 
@@ -126,13 +127,13 @@ fixed tensor (tolerance 1e-4) and prints the graph hash and size.
 cd /opt/auvylen-b
 mkdir -p /root/dinov2-export && chmod 700 /root/dinov2-export
 docker run --rm --memory 2g -v "$PWD/scripts:/scripts:ro" -v /root/dinov2-export:/out python:3.13-slim sh -c '
-pip install --quiet --index-url https://download.pytorch.org/whl/cpu torch==2.10.0+cpu &&
-pip install --quiet timm==1.0.30 onnx==1.22.0 onnxruntime==1.31.0 numpy==2.5.4 &&
+pip install --root-user-action=ignore --extra-index-url https://download.pytorch.org/whl/cpu torch==2.10.0+cpu torchvision==0.25.0+cpu timm==1.0.30 onnx==1.22.0 onnxruntime==1.31.0 numpy==2.5.4 &&
 python /scripts/export-pretrained-extractor.py --extractor dinov2 --download --output /out/dinov2-vits14-cls-meanpatch-embedding-v1.onnx'
 ```
 
-Send the printed `sha256` and `bytes` lines. After the pinning PR is merged and deployed,
-install the graph into the private model volume with
+Install everything in one `pip` call: installing timm separately lets pip pull a newer
+torchvision and torch from PyPI, and the script then refuses the toolchain. Once this pin is
+deployed, install the graph into the private model volume with
 `scripts/install-pretrained-extractor.py --extractor dinov2-vits14-onnx-v1`, as for
 MobileNet below.
 
