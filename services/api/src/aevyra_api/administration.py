@@ -11,6 +11,7 @@ from aevyra_contracts.owner import (
     BatchCreateCommand,
     CreditGrantCommand,
     ResearchAccessCommand,
+    UserEraseCommand,
     UserStatusCommand,
 )
 from pydantic import JsonValue
@@ -26,6 +27,7 @@ from aevyra_api.credits.codes import aware, digest_code, generate_code
 from aevyra_api.credits.ledger import append_credit, lock_wallet
 from aevyra_api.credits.models import AccountSession, RedemptionBatch, RedemptionCode, User
 from aevyra_api.entitlements import require_owner
+from aevyra_api.erasure import erase_in_session, lock_erasable
 from aevyra_api.research.models import ResearchAccess, ResearchJob
 
 
@@ -123,6 +125,8 @@ class Administration:
             raise DomainError("User not found", 404)
         if target.role != "user":
             raise DomainError("Owner identity cannot be changed through administration", 403)
+        if target.erased_at is not None:
+            raise DomainError("Account has been deleted", 409)
         return target
 
     @staticmethod
@@ -149,6 +153,16 @@ class Administration:
             session.execute(delete(AccountSession).where(AccountSession.user_id == user.id))
             self.cancel_work(session, user.id)
         return {"public_user_id": target, "disabled": body.disabled}
+
+    @staticmethod
+    def erase(session: Session, target: str, body: UserEraseCommand) -> dict[str, JsonValue]:
+        if body.confirm_public_user_id != target:
+            raise DomainError("Confirmation does not match the account", 422)
+        user = lock_erasable(session, public_id=target)
+        # Photos uploaded voluntarily are kept: only the account holder can agree to delete them.
+        result = erase_in_session(session, user, delete_photos=False)
+        result["initiator"] = "owner"
+        return result
 
     def research_access(
         self, session: Session, target: str, body: ResearchAccessCommand

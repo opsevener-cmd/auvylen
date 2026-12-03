@@ -62,3 +62,11 @@ it("reports localized-safe connection and malformed-response errors without echo
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({private: "sensitive fixture"}))));
   await expect(accountRequest("/account", accountSchema)).rejects.toThrow("The response could not be verified.");
 });
+
+describe("account deletion errors", () => {
+  it("maps only known statuses and never echoes server text", () => {
+    expect(requestError("/account/delete", 403, '{"detail":"Password is incorrect"}').message).toMatch(/^Password is incorrect/);
+    expect(requestError("/account/delete", 409).message).toBe("This account has already been deleted.");
+    expect(requestError("/account/delete", 500, "secret internals").message).toBe("Service temporarily unavailable.");
+  });
+});

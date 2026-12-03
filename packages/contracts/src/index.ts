@@ -33,6 +33,9 @@ export interface CreditEntry {id: string; amount: number; transaction_type: stri
 export interface Account {user: AccountUser; wallet: {balance: number; transactions: CreditEntry[]}; analyses: Analysis[]}
 export interface CreditProduct {slug: string; name: string; credit_cost: number; available: boolean}
 export interface RedemptionResult {credits_added: number; balance: number}
+/** Self-service erasure. Uploaded photos are kept unless delete_photos is true. */
+export interface AccountDeleteRequest {password: string; confirmation: "DELETE"; delete_photos: boolean}
+export interface AccountDeleteResult {erased: true; photos_deleted: boolean}
 export interface ResearchJob {
   progress: number; phase: string; payload: Record<string, unknown> | null;
   id: string;

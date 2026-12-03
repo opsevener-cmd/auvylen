@@ -14,6 +14,7 @@ from aevyra_contracts.owner import (
     CreditGrantCommand,
     OwnerOverview,
     ResearchAccessCommand,
+    UserEraseCommand,
     UserStatusCommand,
 )
 from aevyra_inference.extractors import MOBILENET, availability
@@ -70,7 +71,8 @@ def overview(request: Request, user: Owner) -> OwnerOverview:
         counts = {
             "users": count(User),
             "active_users": count(User, User.disabled_at.is_(None)),
-            "disabled_users": count(User, User.disabled_at.is_not(None)),
+            "disabled_users": count(User, User.disabled_at.is_not(None), User.erased_at.is_(None)),
+            "deleted_users": count(User, User.erased_at.is_not(None)),
             "research_grants": count(ResearchAccess, ResearchAccess.enabled.is_(True)),
             "datasets": count(PreferenceDataset, PreferenceDataset.deleted_at.is_(None)),
             "images": count(PreferenceImage, PreferenceImage.deleted_at.is_(None)),
@@ -174,7 +176,7 @@ def users(
     page: Page = 1,
     page_size: Size = 25,
     search: Annotated[str, Query(max_length=120)] = "",
-    status: Annotated[str, Query(pattern="^(all|active|disabled)$")] = "all",
+    status: Annotated[str, Query(pattern="^(all|active|disabled|deleted)$")] = "all",
 ) -> AdminPage:
     with sessions(request)() as session:
         query = (
@@ -184,10 +186,12 @@ def users(
         )
         if search:
             query = query.where(User.login_identifier.contains(search.lower(), autoescape=True))
-        if status != "all":
-            query = query.where(
-                User.disabled_at.is_(None) if status == "active" else User.disabled_at.is_not(None)
-            )
+        if status == "active":
+            query = query.where(User.disabled_at.is_(None))
+        elif status == "disabled":
+            query = query.where(User.disabled_at.is_not(None), User.erased_at.is_(None))
+        elif status == "deleted":
+            query = query.where(User.erased_at.is_not(None))
         total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
         items: list[dict[str, JsonValue]] = [
             {
@@ -195,6 +199,7 @@ def users(
                 "login_identifier": row.login_identifier,
                 "role": row.role,
                 "disabled": row.disabled_at is not None,
+                "deleted": row.erased_at is not None,
                 "balance": balance,
                 "research_enabled": bool(granted or row.role == "owner"),
                 "created_at": row.created_at.isoformat(),
@@ -277,6 +282,23 @@ def set_status(
             public_id,
             body,
             lambda s: admin.user_status(s, public_id, body),
+        )
+    )
+
+
+@router.post("/users/{public_id}/erase", response_model=AdminResult, dependencies=[Depends(csrf)])
+def erase_user(
+    public_id: str, body: UserEraseCommand, request: Request, user: Owner
+) -> AdminResult:
+    admin = service(request)
+    return AdminResult(
+        data=admin.mutate(
+            user.id,
+            request.cookies[COOKIE],
+            "account.erase",
+            public_id,
+            body,
+            lambda s: admin.erase(s, public_id, body),
         )
     )
 
