@@ -49,6 +49,11 @@ back to Windows/WSL or local Docker. No cloud environment or paid server is assu
   never inferred. Study data never enters Git, PRs, issues or Actions artifacts. No score is
   sold until the frozen extractor's commercial licence is decided and the release gate
   passes. Phase 4B personal models stay non-commercial.
+  Since 2026-12-03 (owner decision) enrollment is open: any signed-in user may join an OPEN
+  study by accepting its consent, with no invitation code; staff verification still gates
+  uploads and ratings. The Owner may rate development studies without self-verification.
+  Routine study moderation (create, open/pause/close, verifying participants and portraits)
+  needs no fresh sign-in; publishing consent, deleting portraits and exports still do.
 - Never use SCUT-FBP5500, MEBeauty, the Chicago Face Database or any other dataset that is
   non-commercial, lacks subject consent or may include minors in any production or
   user-facing path, including the photo check. The release gate refuses them

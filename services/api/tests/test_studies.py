@@ -1062,3 +1062,89 @@ def test_operator_plan_records_commercial_use_only_for_every_reviewed_consent():
             authorization_reference="review-7",
             commercial_consents=frozenset(),
         )
+
+
+def join_open(credits, study, role, *, fixture=True):
+    consent = credits.client.get(f"{BASE}/{study}").json()["consent"]
+    return post(
+        credits,
+        "/join",
+        {
+            "study_id": study,
+            "consent_id": consent["id"],
+            "consent_sha256": consent["sha256"],
+            "role": role,
+            "adult_confirmed": True,
+            "voluntary": True,
+            "understood": True,
+            "research_permission": True,
+            "fixture_confirmed": fixture,
+        },
+    )
+
+
+def test_open_enrollment_needs_no_invitation_but_still_staff_verification(credits, tmp_path):
+    # Owner decision 2026-12-03: anyone signed in who accepts the consent can join an OPEN study.
+    setup(credits, tmp_path)
+    study, _ = create(credits)
+    draft = post(credits, "", {**key(), "title": "Unopened draft study"}).json()["id"]
+    register(credits.client, "open_enrollee")
+
+    listed = {item["id"] for item in credits.client.get(BASE).json()}
+    assert study in listed and draft not in listed
+    assert credits.client.get(f"{BASE}/{draft}").status_code == 404
+
+    response = join_open(credits, study, "contributor")
+    assert response.status_code == 200, response.text
+    mine = credits.client.get(f"{BASE}/{study}").json()["memberships"]
+    # Age is still checked by staff before any upload or rating.
+    assert [(m["role"], m["approved"]) for m in mine] == [("contributor", False)]
+
+    both = {"study_id": study, "invite_code": "x" * 40}
+    assert post(credits, "/join", both).status_code == 422
+    assert post(credits, "/join", {"study_id": draft}).status_code == 422
+
+
+def test_owner_can_rate_development_studies_without_self_verification(credits, tmp_path):
+    setup(credits, tmp_path)
+    study, _ = create(credits)
+    response = join_open(credits, study, "rater")
+    assert response.status_code == 200, response.text
+    view = credits.client.get(f"{BASE}/{study}").json()
+    rater = next(m for m in view["memberships"] if m["role"] == "rater")
+    assert rater["approved"] is True and rater["verification_reference"] == "owner-self"
+
+
+def test_routine_owner_moderation_needs_no_fresh_sign_in(credits, tmp_path):
+    from aevyra_api.credits.models import AccountSession
+
+    setup(credits, tmp_path)
+    study, code = create(credits)
+    _, member = join(credits, code, "contributor", "late_contributor")
+    login_owner(credits)
+    with credits.sessions.begin() as session:
+        for item in session.scalars(select(AccountSession)):
+            item.created_at = now() - timedelta(hours=1)
+    # Open/pause and participant verification work with an hour-old sign-in...
+    assert act(credits, study, "pause").status_code == 200
+    assert act(credits, study, "open").status_code == 200
+    response = post(
+        credits,
+        f"/{study}/members/{member}/review",
+        {**key(), "approved": True, "verification_reference": "older-session-proof"},
+    )
+    assert response.status_code == 200, response.text
+    # ...while publishing a new consent version still asks to confirm the password.
+    response = post(
+        credits,
+        f"/{study}/consent",
+        {
+            **key(),
+            "text_en": TEXT_EN,
+            "text_zh": TEXT_ZH,
+            "contact_en": "Fixture operator only",
+            "contact_zh": "测试负责人",
+            "rights_reference": "fixture-rights-v2",
+        },
+    )
+    assert (response.status_code, response.json()["detail"]) == (403, "study_fresh_signin")

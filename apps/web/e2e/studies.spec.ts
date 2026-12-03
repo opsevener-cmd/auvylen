@@ -35,19 +35,18 @@ test("real browser/API study workflow: consent, verification, upload, independen
   await page.getByLabel("Rights review reference",{exact:true}).fill("authorized-generated-fixtures-v1");
   await page.getByRole("button",{name:"Publish immutable consent version",exact:true}).click();
   await expect(page.getByText("Read the exact consent version: 1",{exact:true})).toBeVisible();
-  const issued=page.waitForResponse(r=>r.url().endsWith(`/${study}/action`)&&r.request().method()==="POST");
-  await page.getByRole("button",{name:"Create or rotate invitation",exact:true}).click();
-  const code=(await (await issued).json()).value;
-  await expect(page.getByText(code,{exact:true})).toBeVisible();
-  await page.getByRole("button",{name:"Hide private invitation",exact:true}).click();
   await page.getByRole("button",{name:"Open collection",exact:true}).click();
   await expect(page.getByText("Study action saved.",{exact:true})).toBeVisible();
+  // The Owner can rate straight away, without a separate verification step.
+  await page.getByRole("button",{name:"Rate portraits as Owner",exact:true}).click();
+  await expect(page.getByText("You can now rate portraits in this study.",{exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Get a portrait to rate",exact:true})).toBeVisible();
   const contributorContext=await browser.newContext({baseURL:origin,viewport:{width:390,height:844},reducedMotion:"reduce"});
   const contributor=await contributorContext.newPage();
   await login(contributor.request,"study-fixture-contributor");
   await contributor.goto("/research/studies");
-  await contributor.getByLabel("Private invitation code",{exact:true}).fill(code);
-  await contributor.getByRole("button",{name:"Read study invitation",exact:true}).click();
+  // Open enrollment: no invitation code, the open study is listed for every signed-in user.
+  await contributor.getByRole("button",{name:"Phase 7A authorized fixture · Collecting",exact:true}).click();
   await expect(contributor.getByRole("heading",{name:"Phase 7A authorized fixture",exact:true})).toBeVisible();
   await contributor.getByRole("button",{name:"中文",exact:true}).click();
   await contributor.getByLabel("我确认已年满 18 周岁。",{exact:true}).check();
@@ -82,8 +81,8 @@ test("real browser/API study workflow: consent, verification, upload, independen
   for(let i=0;i<3;i++) {
     const context=await browser.newContext({baseURL:origin});
     await login(context.request,`study-fixture-rater-${i}`);
-    const view=await (await post(context.request,`${base}/resolve-invite`,{invite_code:code})).json();
-    const joined=await (await post(context.request,`${base}/join`,{invite_code:code,role:"rater",consent_id:view.consent.id,consent_sha256:view.consent.sha256,adult_confirmed:true,voluntary:true,understood:true,research_permission:true,fixture_confirmed:true})).json();
+    const view=await (await context.request.get(`${base}/${study}`)).json();
+    const joined=await (await post(context.request,`${base}/join`,{study_id:study,role:"rater",consent_id:view.consent.id,consent_sha256:view.consent.sha256,adult_confirmed:true,voluntary:true,understood:true,research_permission:true,fixture_confirmed:true})).json();
     expect((await post(page.request,`${base}/${study}/members/${joined.member_id}/review`,{...command(),approved:true,verification_reference:`fixture-browser-rater-${i}`})).status()).toBe(200);
     const rater=await context.newPage();
     await rater.goto(`/research/studies?study=${study}`);
@@ -131,14 +130,12 @@ test("a new consent version requires fresh checkbox confirmations",async({page,b
   const id=(await created.json()).id;
   const terms={text_en:"Authorized generated fixture research, voluntary adults and independent 1–5 ratings. No real collection. Research only; no public display or consumer use. Withdrawal removes data and revokes exports.",text_zh:"这是已获授权的生成素材测试研究，不进行真实参与者采集。仅用于自愿成人研究评分，不公开展示或提供消费者评分。参与者可撤回并删除照片与评分，撤销导出。",contact_en:"Fixture contact only",contact_zh:"测试负责人",rights_reference:"generated-fixtures-only"};
   expect((await post(page.request,`${base}/${id}/consent`,{...command(),...terms})).status()).toBe(200);
-  const code=(await (await post(page.request,`${base}/${id}/action`,{...command(),action:"rotate_invite",reason:"Generated version fixture"})).json()).value;
   expect((await post(page.request,`${base}/${id}/action`,{...command(),action:"open",reason:"Generated version fixture"})).status()).toBe(200);
   const context=await browser.newContext({baseURL:origin,reducedMotion:"reduce"});
   await login(context.request,"study-fixture-contributor");
   const participant=await context.newPage();
   await participant.goto("/research/studies");
-  await participant.getByLabel("Private invitation code",{exact:true}).fill(code);
-  await participant.getByRole("button",{name:"Read study invitation",exact:true}).click();
+  await participant.getByRole("button",{name:"Consent version fixture · Collecting",exact:true}).click();
   await expect(participant.getByRole("checkbox")).toHaveCount(4);
   for(const checkbox of await participant.getByRole("checkbox").all()) await checkbox.check();
   await participant.getByRole("button",{name:"Accept this consent version",exact:true}).click();
