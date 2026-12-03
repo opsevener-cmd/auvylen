@@ -93,6 +93,49 @@ already support these additions. No old checkpoint, annotation, job, model versi
 Phase 4A table is rewritten. GitHub scoring plugin availability/configuration has no
 influence on this first-party extractor.
 
+## DINOv2 ViT-S/14: the commercially licensed extractor (December 2026)
+
+The MobileNet checkpoint was trained on ImageNet-1k, whose terms are non-commercial research
+only, so it cannot sit under a paid score. `dinov2-vits14-onnx-v1` replaces it for the Phase 6
+aesthetic model (`aesthetic_train --extractor` now defaults to it). The release gate refuses a
+real-data checkpoint built on MobileNet (`extractor_not_commercial`). Phase 4B personal models
+keep their existing extractors.
+
+| Component | Selection | Licence and evidence |
+| --- | --- | --- |
+| Weights | Meta `dinov2_vits14_pretrain.pth`, self-supervised on LVD-142M without labels | The upstream repository states "DINOv2 code and model weights are released under the Apache License 2.0" ([facebookresearch/dinov2](https://github.com/facebookresearch/dinov2)); [licence](licenses/dinov2-LICENSE.txt), [notice](licenses/dinov2-NOTICE.txt) |
+| Source bytes | 88,283,115 bytes, SHA-256 `b938bf1bc15cd2ec0feacfe3a1bb553fe8ea9ca46a7e1d8d00217f29aef60cd9` | Recorded by an independent mirror card; the export refuses any other bytes |
+| Model definition | timm 1.0.30 `vit_small_patch14_dinov2`, `img_size=224` | Apache-2.0. timm's Hub copy of these weights carries a stale `cc-by-nc-4.0` field in its config, so the authors' own file and licence are used instead |
+| Graph | `dinov2-vits14-cls-meanpatch-embedding-v1.onnx`, opset 17, dynamic batch | 768 features: final-norm CLS token + mean of the 256 patch tokens |
+
+Preprocessing matches MobileNet (EXIF, RGB, shorter edge 256 bicubic, centre crop 224,
+ImageNet mean/std). The positional embedding is resampled from 37×37 to 16×16 for 224×224
+input. About 4.6 GFLOPs per image, roughly 0.3–0.6 s on one VPS core.
+
+The Apache-2.0 weight licence covers the extractor only. It grants no rights to the photos
+or ratings; those need the consent, age and licence evidence the release gate checks.
+
+**Pinning.** The converted graph's SHA-256 is pinned after its first reviewed export
+(`DINOV2_SHA256` in `extractors.py` and `DINOV2_EXPORT_SHA` in the export script). Until
+then the extractor reports unavailable. The export compares ONNX Runtime with PyTorch on a
+fixed tensor (tolerance 1e-4) and prints the graph hash and size.
+
+**Export on the VPS** (isolated container; nothing installed on the host or in app images):
+
+```sh
+cd /opt/auvylen-b
+mkdir -p /root/dinov2-export && chmod 700 /root/dinov2-export
+docker run --rm --memory 2g -v "$PWD/scripts:/scripts:ro" -v /root/dinov2-export:/out python:3.13-slim sh -c '
+pip install --quiet --index-url https://download.pytorch.org/whl/cpu torch==2.10.0+cpu &&
+pip install --quiet timm==1.0.30 onnx==1.22.0 onnxruntime==1.31.0 numpy==2.5.4 &&
+python /scripts/export-pretrained-extractor.py --extractor dinov2 --download --output /out/dinov2-vits14-cls-meanpatch-embedding-v1.onnx'
+```
+
+Send the printed `sha256` and `bytes` lines. After the pinning PR is merged and deployed,
+install the graph into the private model volume with
+`scripts/install-pretrained-extractor.py --extractor dinov2-vits14-onnx-v1`, as for
+MobileNet below.
+
 ## Operator installation on the approved cloud host
 
 The production API/worker installs only the locked CPU runtime. Keep export tooling in a

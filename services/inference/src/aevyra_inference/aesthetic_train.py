@@ -33,7 +33,14 @@ from aevyra_inference.aesthetic_checkpoint import (
     release_failures,
     write_checkpoint,
 )
-from aevyra_inference.extractors import BATCH_SIZE, create_extractor, dimension
+from aevyra_inference.extractors import (
+    BASELINE,
+    BATCH_SIZE,
+    DINOV2,
+    MOBILENET,
+    create_extractor,
+    dimension,
+)
 
 COLUMNS = ["image", "subject_id", *(f"votes_{k}" for k in range(1, RATING_BINS + 1))]
 MAX_IMAGES = 100_000
@@ -117,7 +124,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--model-version", required=True)
     parser.add_argument("--model-root", type=Path, required=True)
-    parser.add_argument("--extractor", default="mobilenetv3-small-imagenet-onnx-v1")
+    # DINOv2 (Apache-2.0 weights) is the default because a paid score needs a commercially
+    # licensed extractor; the ImageNet MobileNet stays available for research comparisons.
+    parser.add_argument("--extractor", default=DINOV2, choices=[DINOV2, MOBILENET, BASELINE])
     parser.add_argument("--pretrained-root", type=Path)
     parser.add_argument("--min-votes", type=int, default=3)
     parser.add_argument("--learning-rate", type=float, default=0.003)

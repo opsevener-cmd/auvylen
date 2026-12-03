@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, m
 
 from aevyra_inference.aesthetic import CALIBRATION_LEVEL, RATING_BINS, ScoringHead, analyze
 from aevyra_inference.engine import ScoringEngine
-from aevyra_inference.extractors import dimension, manifest
+from aevyra_inference.extractors import commercial_extractor, dimension, manifest
 from aevyra_inference.identifiers import AESTHETIC_SLUG
 
 SLUG = AESTHETIC_SLUG
@@ -193,6 +193,10 @@ def release_failures(item: AestheticManifest, *, allow_synthetic: bool = False) 
     if item.dataset.synthetic and not allow_synthetic:
         failures.append("synthetic_dataset")
     failures.extend(rights_failures(item.dataset))
+    # A paid score also needs an extractor whose own weights allow commercial use; the
+    # ImageNet-trained MobileNet does not (docs/pretrained-representation.md).
+    if not item.dataset.synthetic and not commercial_extractor(item.extractor):
+        failures.append("extractor_not_commercial")
 
     def number(key: str) -> float | None:
         value = metrics.get(key)
@@ -376,20 +380,28 @@ def checkpoint_status(
 
 
 def engine_metadata(item: AestheticManifest, *, release_ready: bool) -> EngineMetadata:
+    # Commercial only on evidence: a released checkpoint on real data whose consent, age and
+    # licence records pass, built on an extractor whose weights allow commercial use.
+    commercial = (
+        release_ready
+        and not item.dataset.synthetic
+        and not rights_failures(item.dataset)
+        and commercial_extractor(item.extractor)
+    )
     return EngineMetadata(
         slug=SLUG,
         display_name="Auvylen aesthetic rating-distribution model",
         version=item.model_version,
         licensing_status=(
             f"first_party_head; dataset licence: {item.dataset.license}; "
-            f"extractor {item.extractor} research-only"
+            f"extractor {item.extractor} "
+            f"{'commercial licence' if commercial_extractor(item.extractor) else 'research-only'}"
         )[:500],
         provenance=(
             f"{IMPLEMENTATION}; {item.extractor}; weights {item.weights_sha256}; "
             f"dataset {item.dataset.name}; authorization {item.dataset.authorization_reference}"
         )[:1000],
-        # Commercial use needs separate licence evidence for dataset and extractor.
-        commercial_allowed=False,
+        commercial_allowed=commercial,
         research_allowed=True,
         production_enabled=release_ready,
         synthetic=item.dataset.synthetic,

@@ -46,9 +46,10 @@ back to Windows/WSL or local Docker. No cloud environment or paid server is assu
   portraits and 1-5 ratings for **commercial** training of the Phase 6 model, only under a
   published consent version that states commercial use and passed review, with real
   collection enabled by the operator and a review reference. Age is documented by staff,
-  never inferred. Study data never enters Git, PRs, issues or Actions artifacts. No score is
-  sold until the frozen extractor's commercial licence is decided and the release gate
-  passes. Phase 4B personal models stay non-commercial.
+  never inferred. Study data never enters Git, PRs, issues or Actions artifacts. The paid
+  score uses the DINOv2 ViT-S/14 extractor (Apache-2.0 weights); the ImageNet-trained
+  MobileNet is research only and the release gate refuses it for real data
+  (`extractor_not_commercial`). No score is sold until the release gate passes. Phase 4B personal models stay non-commercial.
   Since 2026-12-03 (owner decision) enrollment is open: any signed-in user may join an OPEN
   study by accepting its consent, with no invitation code; staff verification still gates
   uploads and ratings. The Owner may rate development studies without self-verification.

@@ -574,3 +574,32 @@ def test_release_gate_includes_rights_failures(tmp_path):
         metrics=metrics,
     )
     assert "excluded_dataset" in release_failures(item)
+
+
+def test_paid_release_needs_a_commercially_licensed_extractor(tmp_path):
+    from aevyra_inference.aesthetic_checkpoint import engine_metadata
+    from aevyra_inference.extractors import DINOV2, MOBILENET
+
+    item, _, _ = published(tmp_path)
+    real = item.model_copy(update={"dataset": DatasetEvidence.model_validate(LICENSED)})
+    # ImageNet-trained MobileNet: research only, so a real-data release is refused.
+    mobilenet = real.model_copy(update={"extractor": MOBILENET})
+    assert "extractor_not_commercial" in release_failures(mobilenet)
+    assert engine_metadata(mobilenet, release_ready=True).commercial_allowed is False
+    for extractor in (DINOV2, BASELINE):
+        candidate = real.model_copy(update={"extractor": extractor})
+        assert "extractor_not_commercial" not in release_failures(candidate)
+        # Commercial only with a released checkpoint and passing consent/age/licence evidence.
+        assert engine_metadata(candidate, release_ready=True).commercial_allowed is True
+        assert engine_metadata(candidate, release_ready=False).commercial_allowed is False
+    unconsented = real.model_copy(
+        update={
+            "extractor": DINOV2,
+            "dataset": DatasetEvidence.model_validate(
+                {**LICENSED, "subject_consent_reference": None}
+            ),
+        }
+    )
+    assert engine_metadata(unconsented, release_ready=True).commercial_allowed is False
+    # Synthetic fixtures never count as commercial, whatever the extractor.
+    assert engine_metadata(item, release_ready=True).commercial_allowed is False
