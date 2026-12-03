@@ -22,7 +22,8 @@ EXPORT_SHA = "164c481657afe9d36e08ff58693df24e511b5bf1a07de9b9389dfc468eedd2a6"
 DINOV2_SOURCE = "https://dl.fbaipublicfiles.com/dinov2/dinov2_vits14/dinov2_vits14_pretrain.pth"
 DINOV2_SOURCE_SHA = "b938bf1bc15cd2ec0feacfe3a1bb553fe8ea9ca46a7e1d8d00217f29aef60cd9"
 DINOV2_SOURCE_BYTES = 88_283_115
-DINOV2_EXPORT_SHA: str | None = None  # Pinned after the first reviewed export.
+# First reviewed export, 2026-12-03.
+DINOV2_EXPORT_SHA: str | None = "db8d8f8f7ba5c50fed8c3595481ab112e9be2939ef80e419be00f23baa813762"
 
 
 def main() -> None:
@@ -155,7 +156,10 @@ def export_dinov2(args: argparse.Namespace) -> None:
 
     versions = (timm.__version__, torch.__version__, onnx.__version__, ort.__version__)
     if versions != ("1.0.30", "2.10.0+cpu", "1.22.0", "1.31.0"):
-        raise SystemExit("Use the exact reviewed CPU export toolchain")
+        raise SystemExit(
+            "Use the exact reviewed CPU export toolchain: need timm 1.0.30, torch 2.10.0+cpu, "
+            f"onnx 1.22.0, onnxruntime 1.31.0; found {' '.join(versions)}"
+        )
     args.output.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with tempfile.TemporaryDirectory(prefix=".export-", dir=args.output.parent) as temporary:
         directory = Path(temporary)
