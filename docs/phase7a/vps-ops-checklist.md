@@ -179,9 +179,9 @@ screens with personal information), each different, JPEG/PNG of at least 224 px.
 
 - [ ] In Safari, as Owner at `/research/studies`: create a **development** study, leave
   "Approved real collection" unticked, publish the sample consent (bracketed placeholders
-  are allowed only in fixtures), create an invitation, open collection.
+  are allowed only in fixtures), open collection.
 - [ ] In four Safari private windows, register four disposable accounts (for example
-  `fixture-c1`, `fixture-r1`, `fixture-r2`, `fixture-r3`). Each one reads the invitation and
+  `fixture-c1`, `fixture-r1`, `fixture-r2`, `fixture-r3`). Each one picks the study from the list and
   accepts the consent: `fixture-c1` as contributor, the others as raters.
 - [ ] As Owner, verify each with opaque references `fixture-ref-c1`, `fixture-ref-r1`, ...
 - [ ] As `fixture-c1`, upload 2 object photos; as Owner, approve both.

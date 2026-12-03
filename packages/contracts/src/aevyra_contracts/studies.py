@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Final, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class Strict(BaseModel):
@@ -39,7 +39,11 @@ class InviteResolve(Strict):
     invite_code: str = Field(min_length=32, max_length=120)
 
 
-class StudyJoin(InviteResolve):
+class StudyJoin(Strict):
+    # Open enrollment (owner decision 2026-12-03): join an OPEN study by its id. The
+    # legacy private invitation code is still accepted. Exactly one must be given.
+    study_id: UUID | None = None
+    invite_code: str | None = Field(default=None, min_length=32, max_length=120)
     consent_id: UUID
     consent_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     role: Literal["contributor", "rater", "custodian"]
@@ -48,6 +52,12 @@ class StudyJoin(InviteResolve):
     understood: Literal[True]
     research_permission: Literal[True]
     fixture_confirmed: bool = False
+
+    @model_validator(mode="after")
+    def one_target(self) -> "StudyJoin":
+        if (self.study_id is None) == (self.invite_code is None):
+            raise ValueError("Give either study_id or invite_code")
+        return self
 
 
 class MemberReview(Strict):

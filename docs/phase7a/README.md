@@ -48,10 +48,13 @@ tables. No live database or Codespace migration was executed.
    legal advice or approval. SHA-256 binds the exact texts, contact, review reference,
    study UUID, partition, fixture policy, retention and version. Consent, acceptance
    receipts and private study audit records are immutable in the database.
-3. **Issue a private invitation.** Only its peppered HMAC is stored. The plaintext is
-   returned once, can be hidden, and never belongs in URLs, audit records or public posts.
-   This application sends no invitations or recruitment messages. For a holdout, its
-   custodian must first read and accept the consent. Then the Owner opens collection.
+3. **Open collection (open enrollment, owner decision 2026-12-03).** Once a study is
+   OPEN, every signed-in user sees it in the list and can read and accept its consent; no
+   invitation code is needed. Staff verification of age and identity is still required
+   before any upload or rating. The legacy invitation API still works but the page no
+   longer uses it. For a holdout, its custodian must first accept the consent. This
+   application sends no recruitment messages. The Owner may rate development studies with
+   "Rate portraits as Owner"; that rater place is verified as `owner-self`.
 4. **Adults voluntarily join one role** after signing in and confirming adulthood,
    understanding, voluntariness and the stated research permissions. Fixture studies
    require an additional explicit fixture confirmation. A changed consent version pauses
