@@ -26,7 +26,7 @@ from aevyra_contracts.studies import (
     StudyView,
 )
 from pydantic import JsonValue
-from sqlalchemy import func, literal, or_, select, text
+from sqlalchemy import ColumnElement, and_, func, literal, or_, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from aevyra_api.accounts import pepper, session_digest
@@ -284,6 +284,8 @@ class Studies:
             export.artifact_id, export.status = None, "REVOKED"
 
     def create(self, user_id: UUID, token: str, body: StudyCreate) -> UUID:
+        # Routine study set-up needs no fresh sign-in (owner decision 2026-12-03); publishing
+        # consent, deleting portraits and exports still do.
         self.enabled()
         if not body.fixture_only and not self.settings.study_real_collection_enabled:
             raise DomainError("study_fixture_only", 403)
@@ -393,7 +395,6 @@ class Studies:
         with self.sessions.begin() as session:
             user = self.lock_user(session, user_id)
             study = self.study(session, study_id)
-            self.fresh(session, user, token)
             if body.action == "seal":
                 self.manager(session, study, user)
                 if study.partition != "holdout" or study.status != "CLOSED" or study.sealed_at:
@@ -495,6 +496,16 @@ class Studies:
             self.invalidate(session, study, "state_changed")
             return None
 
+    def enrollable(self, study: Study) -> bool:
+        """Open enrollment: anyone signed in may read and join an OPEN study's consent."""
+        return study.status == "OPEN" and (
+            study.fixture_only or self.settings.study_real_collection_enabled
+        )
+
+    def enrollable_clause(self) -> ColumnElement[bool]:
+        real = literal(self.settings.study_real_collection_enabled)
+        return and_(Study.status == "OPEN", or_(Study.fixture_only.is_(True), real))
+
     def invite_digest(self, code: str) -> str:
         return hmac.new(
             pepper(self.settings).encode(), ("study-invite-v1:" + code).encode(), hashlib.sha256
@@ -516,11 +527,12 @@ class Studies:
         self.enabled()
         with self.sessions.begin() as session:
             user = self.lock_user(session, user_id)
-            study = session.scalar(
-                select(Study)
-                .where(Study.invite_digest == self.invite_digest(body.invite_code))
-                .with_for_update()
+            target = (
+                Study.id == body.study_id
+                if body.study_id is not None
+                else Study.invite_digest == self.invite_digest(body.invite_code or "")
             )
+            study = session.scalar(select(Study).where(target).with_for_update())
             if study is None or (
                 study.status != "OPEN"
                 and not (body.role == "custodian" and study.status in {"DRAFT", "PAUSED"})
@@ -565,12 +577,18 @@ class Studies:
                     or 0
                 ) >= 1000:
                     raise DomainError("study_limit", 429)
+                # The Owner may rate development studies directly: they run the study and are
+                # a documented adult, so no separate staff verification is needed.
+                owner_rater = (
+                    body.role == "rater" and is_owner(user) and study.partition == "development"
+                )
                 item = Member(
                     study_id=study.id,
                     person_id=person.id,
                     role=body.role,
                     consent_id=consent.id,
-                    approved=body.role == "custodian",
+                    approved=body.role == "custodian" or owner_rater,
+                    verification_reference="owner-self" if owner_rater else None,
                 )
                 session.add(item)
                 session.flush()
@@ -596,7 +614,7 @@ class Studies:
         own = self.memberships(session, study, user)
         admin = is_owner(user)
         manages = self.manages(session, study, user)
-        if not (invited or own or admin or study.custodian_id == user.id):
+        if not (invited or own or admin or study.custodian_id == user.id or self.enrollable(study)):
             raise DomainError("study_not_found", 404)
         consent = session.scalar(
             select(ConsentVersion)
@@ -685,7 +703,12 @@ class Studies:
             studies = session.scalars(
                 select(Study)
                 .where(
-                    or_(Study.id.in_(own), Study.custodian_id == user.id, literal(is_owner(user)))
+                    or_(
+                        Study.id.in_(own),
+                        Study.custodian_id == user.id,
+                        literal(is_owner(user)),
+                        self.enrollable_clause(),
+                    )
                 )
                 .order_by(Study.created_at.desc())
                 .limit(30)
@@ -705,7 +728,7 @@ class Studies:
         with self.sessions.begin() as session:
             user = self.lock_user(session, user_id)
             study = self.study(session, study_id)
-            self.manager(session, study, user, token)
+            self.manager(session, study, user)
             if study.sealed_at:
                 raise DomainError("study_sealed", 409)
             member = session.get(Member, member_id)
@@ -884,7 +907,7 @@ class Studies:
         with self.sessions.begin() as session:
             user = self.lock_user(session, user_id)
             study = self.study(session, study_id)
-            self.manager(session, study, user, token)
+            self.manager(session, study, user)
             if study.sealed_at:
                 raise DomainError("study_sealed", 409)
             photo = session.get(Photo, photo_id)

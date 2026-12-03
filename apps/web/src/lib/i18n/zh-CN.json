@@ -1033,7 +1033,7 @@
   "No supported input check is available for this checkpoint.": "此模型版本没有可用的受支持输入检查。",
   "4 is the scale's average anchor, not necessarily the observed sample mean. The prediction estimates the original adult raters' response to a similar portrait.": "4 是量表的平均水平锚点，不一定是样本的实际均值。预测估计原成人评分群体对类似肖像的主观反应。",
   "Personal research. Clearly explained.": "个人研究，清晰说明",
-  "Studies": "评分研究",
+  "Studies": "研究",
   "Use personal preference datasets to train numerical rating models and predict from new photographs.": "使用个人偏好数据集训练数值评分模型，并预测新照片的评分。",
   "Free photo check": "免费照片检测",
   "Check your photos for free": "免费检测你的照片",
@@ -1167,5 +1167,14 @@
   "Next: create an invitation, send the code privately, then press “Open collection”.": "下一步：创建邀请码，私下发送给参与者，然后点击“开放采集”。",
   "Next: verify the participants waiting below (check their age, then enter an opaque reference).": "下一步：核验下方等待中的参与者（核验年龄后，填写不透明编号）。",
   "Collecting. Approve new portraits below; close collection when you have enough ratings.": "正在采集。请在下方审核新肖像；评分足够后关闭采集。",
-  "Collection is closed. Create the private development export below.": "采集已关闭。请在下方创建私有开发导出。"
+  "Collection is closed. Create the private development export below.": "采集已关闭。请在下方创建私有开发导出。",
+  "Choose a study": "选择一项研究",
+  "Pick a study from the list below.": "在下方列表中选择一项研究。",
+  "You can now rate portraits in this study.": "您现在可以为本研究中的肖像评分。",
+  "Next: press “Open collection”. Anyone signed in can then read the consent and join.": "下一步：点击“开放采集”。之后任何已登录用户都可以阅读同意书并参与。",
+  "Open studies are listed here. Read the consent, accept it, and wait for staff to check your age. You can withdraw at any time.": "开放中的研究会列在这里。阅读并接受同意书，然后等待工作人员核验您的年龄。您可以随时退出。",
+  "No study is open right now. Check back later.": "目前没有开放中的研究，请稍后再来。",
+  "Publish the consent, then open collection. Closing cancels pending assignments; reopening revokes old exports.": "先发布同意书，再开放采集。关闭会取消待完成的评分任务；重新开放会撤销旧的导出。",
+  "Rate portraits as Owner": "以负责人身份评分",
+  "{count} photos selected": "已选择 {count} 张照片"
 }

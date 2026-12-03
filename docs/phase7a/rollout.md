@@ -68,7 +68,7 @@ evaluation (see [README.md](README.md#holdout-isolation-and-its-limits)).
 
 ## Rater flow (implemented)
 
-1. A rater accepts the consent (role `rater`) with an invitation code and presents their
+1. A rater picks the open study, accepts the consent (role `rater`) and presents their
    receipt code through the private verification procedure. Staff record an opaque
    reference after checking adult age and independence (one person, one account).
 2. "Get a portrait to rate" leases one portrait for 15 minutes: the least-rated approved
@@ -155,8 +155,8 @@ Code and process items that must change or be decided first. Each is a release b
 7. **Backups.** Daily archives hold portraits for 14 days and must be copied off-host
    encrypted (public-key GPG recommended). State the same period in the consent; record
    deletions so a restore replays withdrawals before serving.
-8. **Recruitment and invitations.** The app sends nothing. Decide the channel, keep
-   invitation codes private (never in URLs or public posts), and keep the contact list out of the app and the repository.
+8. **Recruitment.** The app sends nothing. Any signed-in user can join an OPEN study, so
+   decide the channel, and keep the contact list out of the app and the repository.
 9. **Independent holdout.** Optional for the first model, but a credible accuracy claim
    needs a separately governed holdout study with an independent custodian.
 10. **Fixture run passed** on the VPS with `STUDY_REAL_COLLECTION_ENABLED=false`, and
