@@ -1,12 +1,26 @@
 import {z} from "zod";
-import type {CollectionStudy, StudyAssignment, StudyExport, StudyPhoto} from "@auvylen/contracts";
+import type {CollectionStudy, StudyAIAnnotation, StudyAIImportResult, StudyAssignment, StudyExport, StudyPhoto} from "@auvylen/contracts";
 export const studiesPath = "/research/studies";
 const member = z.object({id: z.uuid(), role: z.string(), approved: z.boolean(), active: z.boolean(), verification_reference: z.string().nullable()});
 export const studyPhotoSchema: z.ZodType<StudyPhoto> = z.object({id: z.uuid(), review: z.string(), pose: z.string(), lighting: z.string(), rating_count: z.number().int().nonnegative(), created_at: z.string()});
 export const studySchema: z.ZodType<CollectionStudy> = z.object({id: z.uuid(), title: z.string(), partition: z.enum(["development", "holdout"]), status: z.string(), fixture_only: z.boolean(), retention_days: z.number().int(), can_manage: z.boolean(), can_administer: z.boolean(), consent: z.object({id: z.uuid(), version: z.number().int(), sha256: z.string(), text_en: z.string(), text_zh: z.string(), contact_en: z.string(), contact_zh: z.string(), rights_reference: z.string(), created_at: z.string()}).nullable(), memberships: z.array(member), members: z.array(member), photos: z.array(studyPhotoSchema), seal_sha256: z.string().nullable(), revision: z.number().int(), photo_count: z.number().int(), rating_count: z.number().int()});
 export const studyAssignmentSchema: z.ZodType<StudyAssignment> = z.object({id: z.uuid(), expires_at: z.string(), not_before: z.string()});
 export const studyExportSchema: z.ZodType<StudyExport> = z.object({id: z.uuid(), status: z.string(), sha256: z.string(), images: z.number().int(), subjects: z.number().int(), expires_at: z.string()});
-export const studyStatusSchema = z.object({enabled: z.boolean(), real_collection_enabled: z.boolean(), owner: z.boolean(), consumer_scoring_enabled: z.literal(false), export_min_raters: z.number().int().min(3)});
+export const studyStatusSchema = z.object({enabled: z.boolean(), ai_import_enabled: z.boolean().default(false), real_collection_enabled: z.boolean(), owner: z.boolean(), consumer_scoring_enabled: z.literal(false), export_min_raters: z.number().int().min(3)});
+export const studyAIReference = /^[A-Za-z0-9][A-Za-z0-9_.\/:@-]{0,79}$/;
+export const studyConsentDigest = /^[a-f0-9]{64}$/;
+const provenance = z.string().trim().regex(studyAIReference);
+export const studyAIFileSchema: z.ZodType<StudyAIAnnotation[]> = z.array(z.strictObject({
+  photo_id: z.uuid(),
+  rater_id: provenance,
+  model_version: provenance,
+  protocol_version: provenance,
+  score: z.number().int().min(1).max(5),
+})).min(1).max(250);
+export const studyAIImportSchema: z.ZodType<StudyAIImportResult> = z.object({
+  accepted: z.number().int().positive(),
+  added: z.number().int().nonnegative(),
+});
 export const studyErrors: Record<string, string> = {
   study_disabled: "Research collection is disabled. No participant data can be collected.",
   study_fixture_only: "This environment accepts authorized test fixtures only. Do not submit a real participant portrait.",
@@ -45,4 +59,13 @@ export const studyErrors: Record<string, string> = {
   study_export_limit: "The export exceeds the 64 MiB safety limit. Use a smaller approved study.",
   study_export_scale_mismatch: "Some saved ratings are outside the 1–5 scale. Start a new study; old ratings are never rescaled.",
   study_consent_placeholders: "Replace every [bracketed] item in the consent and contact text before publishing a real study.",
+  study_ai_disabled: "AI score upload is disabled.",
+  study_ai_unavailable: "Open the development study before importing AI scores.",
+  study_ai_invalid_payload: "Use the AI score JSON format shown in the portal.",
+  study_ai_payload_size: "The AI score batch exceeds 192 KiB. Split it into smaller files.",
+  study_ai_duplicate_row: "A photo and AI rater ID appear together more than once in this batch.",
+  study_ai_photo_unavailable: "A photo is unavailable or ineligible. Download the current photo inventory and check its study and ID.",
+  study_ai_consent_required: "A reviewed consent hash is missing. Check the consent version recorded for each submitted photo.",
+  study_ai_rating_conflict: "An AI rating already exists with different data for this photo and rater ID.",
+  study_ai_no_export_data: "There are no AI scores for the portraits eligible for this export.",
 };

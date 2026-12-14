@@ -22,7 +22,9 @@ from aevyra_api.commercial.state import DomainError
 from aevyra_api.credits.codes import aware
 from aevyra_api.credits.models import User
 from aevyra_api.entitlements import require_owner
+from aevyra_api.studies.ai_annotations import require_ai_import
 from aevyra_api.studies.models import (
+    AIAnnotation,
     Assignment,
     ConsentVersion,
     Member,
@@ -87,6 +89,62 @@ def eligible(
     return [(p, grouped[p.id]) for p in photos if len(grouped.get(p.id, [])) >= min_raters]
 
 
+def mixed_annotations(session: Session, rows: list[tuple[Photo, list[Assignment]]]) -> bytes:
+    ai_by_photo: dict[UUID, list[AIAnnotation]] = {}
+    for annotation in session.scalars(
+        select(AIAnnotation)
+        .where(AIAnnotation.photo_id.in_([photo.id for photo, _ in rows]))
+        .order_by(AIAnnotation.photo_id, AIAnnotation.rater_id)
+    ):
+        ai_by_photo.setdefault(annotation.photo_id, []).append(annotation)
+    if not ai_by_photo:
+        raise DomainError("study_ai_no_export_data", 409)
+
+    member_ids = {photo.member_id for photo, _ in rows}
+    member_ids.update(vote.member_id for _, votes in rows for vote in votes)
+    person_ids = dict(
+        session.execute(select(Member.id, Member.person_id).where(Member.id.in_(member_ids))).all()
+    )
+    output = StringIO()
+    writer = csv.writer(output)
+    writer.writerow(
+        [
+            "image",
+            "subject_id",
+            "source",
+            "rater_id",
+            "score",
+            "model_version",
+            "protocol_version",
+            "review_reference",
+            "imported_at",
+        ]
+    )
+    for photo, assignments in rows:
+        subject = person_ids[photo.member_id]
+        name = f"images/{photo.id}.jpg"
+        for assignment in assignments:
+            writer.writerow(
+                [name, subject, "human", person_ids[assignment.member_id], assignment.score]
+                + [""] * 4
+            )
+        for annotation in ai_by_photo.get(photo.id, []):
+            writer.writerow(
+                [
+                    name,
+                    subject,
+                    "ai",
+                    annotation.rater_id,
+                    annotation.score,
+                    annotation.model_version,
+                    annotation.protocol_version,
+                    annotation.review_reference,
+                    aware(annotation.imported_at).isoformat(),
+                ]
+            )
+    return output.getvalue().encode()
+
+
 class Exports:
     def __init__(self, data: Studies):
         self.data = data
@@ -99,8 +157,11 @@ class Exports:
         key: UUID,
         *,
         include_adjusted: bool = False,
+        include_ai: bool = False,
     ) -> ExportView:
         self.data.enabled()
+        if include_ai:
+            require_ai_import(self.data)
         artifact = None
         with self.data.sessions.begin() as session:
             user = self.data.lock_user(session, user_id)
@@ -124,7 +185,10 @@ class Exports:
                 if hashlib.sha256(stored).hexdigest() != previous.sha256:
                     raise DomainError("study_export_integrity", 503)
                 with ZipFile(BytesIO(stored)) as archived:
-                    if ("adjusted.csv" in archived.namelist()) != include_adjusted:
+                    names = archived.namelist()
+                    if ("adjusted.csv" in names) != include_adjusted or (
+                        "mixed-annotations.csv" in names
+                    ) != include_ai:
                         raise DomainError("study_request_conflict", 409)
                 return export_view(previous)
             rows = eligible(session, study, min_raters=self.data.settings.study_export_min_raters)
@@ -132,7 +196,12 @@ class Exports:
                 raise DomainError("study_no_eligible_data", 409)
             export_id = uuid4()
             bundle, subjects = self.bundle(
-                session, study, rows, export_id, include_adjusted=include_adjusted
+                session,
+                study,
+                rows,
+                export_id,
+                include_adjusted=include_adjusted,
+                include_ai=include_ai,
             )
             artifact, digest = self.data.export_store().put(study.id, bundle)
             try:
@@ -160,6 +229,7 @@ class Exports:
                         "images": len(rows),
                         "subjects": subjects,
                         "revision": study.revision,
+                        "include_ai": include_ai,
                     },
                 )
                 result = export_view(row)
@@ -220,6 +290,7 @@ class Exports:
         export_id: UUID,
         *,
         include_adjusted: bool = False,
+        include_ai: bool = False,
     ) -> tuple[bytes, int]:
         # numpy-backed; imported only when an export is built.
         from aevyra_inference.native_data import Collection, Rights
@@ -414,6 +485,8 @@ class Exports:
                 "consents.json": json.dumps(grants, sort_keys=True, ensure_ascii=False).encode(),
                 "receipts.json": json.dumps(receipts, sort_keys=True).encode(),
             }
+            if include_ai:
+                files["mixed-annotations.csv"] = mixed_annotations(session, rows)
             for name, payload in files.items():
                 archive.writestr(name, payload)
                 hashes[name] = hashlib.sha256(payload).hexdigest()
@@ -437,6 +510,8 @@ class Exports:
                     "Internal splits are development diagnostics, not external holdouts"
                 ),
             }
+            if include_ai:
+                manifest["mixed_annotations"] = "mixed-annotations.csv"
             archive.writestr("manifest.json", json.dumps(manifest, sort_keys=True).encode())
         if output.tell() > MAX_EXPORT:
             raise DomainError("study_export_limit", 413)

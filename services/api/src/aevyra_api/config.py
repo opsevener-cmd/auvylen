@@ -60,6 +60,7 @@ class Settings(BaseSettings):
     native_preview_enabled: bool = False
     # Phase 7A: collection is off until reviewed. Fixtures never become human training data.
     study_collection_enabled: bool = False
+    study_ai_import_enabled: bool = False
     study_real_collection_enabled: bool = False
     study_collection_review_reference: str | None = Field(
         default=None, min_length=3, max_length=200

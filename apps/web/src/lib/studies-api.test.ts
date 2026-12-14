@@ -10,6 +10,11 @@ describe("private study contracts and proxy boundary",()=>{
     for(const suffix of ["/public","/../owner/users",`/${id}/holdout/export`,`/${id}/weights`,`/${id}/photos/${id}`,`/${id}/members/${id}/login`,`/${id}/exports/${id}/extra`]) expect(allowedApiPath(`v1/research/studies${suffix}`),suffix).toBe(false);
     for(const suffix of ["status","jobs",`jobs/${id}`,`jobs/${id}/delete`]) expect(allowedApiPath(`v1/research/native-preview/${suffix}`)).toBe(true);
     expect(allowedApiPath("v1/research/native-preview/weights")).toBe(false);
+    const aiImport = `v1/research/studies/${id}/ai-annotations`;
+    expect(allowedApiPath(aiImport)).toBe(true);
+    expect(allowedApiPath(`${aiImport}/photos`)).toBe(true);
+    expect(allowedApiPath(`${aiImport}/photos/${id}`)).toBe(false);
+    expect(requestBodyLimit(aiImport)).toBe(1024*1024);
   });
   it("localizes safe failures without rendering arbitrary server text",()=>{
     for(const [code,message] of Object.entries(studyErrors)){

@@ -153,7 +153,10 @@ export interface CollectionStudy {id: string; title: string; partition: "develop
 export interface StudyAssignment {id: string; expires_at: string; not_before: string}
 export interface StudyExport {id: string; status: string; sha256: string; images: number; subjects: number; expires_at: string}
 
-export interface StudyExportRequest {idempotency_key: string; include_adjusted?: boolean}
+export interface StudyExportRequest {idempotency_key: string; include_adjusted?: boolean; include_ai?: boolean}
+export interface StudyAIAnnotation {photo_id: string; rater_id: string; model_version: string; protocol_version: string; score: number}
+export interface StudyAIImport {idempotency_key: string; annotations: StudyAIAnnotation[]; reviewed_consent_sha256: string[]; review_reference: string; rights_confirmed: true}
+export interface StudyAIImportResult {accepted: number; added: number}
 
 /** Photo check: photo technique plus constructive appearance feedback (owner decision 2026-11-25). */
 export type PhotoCheckAvailability = "ready" | "disabled" | "not_configured" | "paid_tier_unconfirmed" | "paused";

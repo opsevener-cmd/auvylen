@@ -11,6 +11,7 @@ from zipfile import ZipFile
 import pytest
 from aevyra_api.commercial.models import now
 from aevyra_api.studies.models import (
+    AIAnnotation,
     Assignment,
     Photo,
     Study,
@@ -192,6 +193,121 @@ def test_collection_disabled_by_default_and_no_permissions_escalation(credits):
     assert credits.client.get(BASE).json() == []
     assert post(credits, "", {**key(), "title": "Blocked study"}).status_code == 403
     assert credits.client.post(BASE + "/join", json={}).status_code == 403
+
+
+def test_ai_upload_and_mixed_export_keep_human_evidence_and_erase_with_photo(credits, tmp_path):
+    data = setup(credits, tmp_path)
+    study, code = create(credits)
+    consent = credits.client.get(BASE + f"/{study}").json()["consent"]["sha256"]
+    _, contributor = join(credits, code, "contributor", "ai-fixture-contributor")
+    upload_url = f"/{study}/ai-annotations"
+    assert post(credits, upload_url, {}).status_code == 403
+    approve(credits, study, contributor, "ai-fixture-person")
+    login(credits, "ai-fixture-contributor")
+    photo_id = photo(credits, study).json()["id"]
+    login_owner(credits)
+    inventory_url = BASE + upload_url + "/photos"
+    assert credits.client.get(inventory_url).status_code == 503
+    data.settings.study_ai_import_enabled = True
+    assert credits.client.get(inventory_url).json() == []
+    assert (
+        post(
+            credits,
+            f"/{study}/photos/{photo_id}/review",
+            {**key(), "approved": True, "reason": "Generated fixture"},
+        ).status_code
+        == 200
+    )
+    inventory = credits.client.get(inventory_url)
+    assert inventory.headers["cache-control"] == "no-store"
+    assert inventory.json() == [{"photo_id": photo_id, "consent_sha256": consent}]
+    row = {
+        "photo_id": photo_id,
+        "rater_id": "agent-1",
+        "model_version": "fixture-model-v2",
+        "protocol_version": "rubric-v1",
+        "score": 2,
+    }
+    batch = {
+        **key(),
+        "annotations": [row, {**row, "rater_id": "agent-2"}, {**row, "rater_id": "agent-3"}],
+        "reviewed_consent_sha256": [consent],
+        "review_reference": "fixture-review-v1",
+        "rights_confirmed": True,
+    }
+    assert (
+        credits.client.post(BASE + upload_url, json=batch, headers={"Origin": "null"}).status_code
+        == 403
+    )
+    assert post(credits, upload_url, {**batch, "reviewed_consent_sha256": ["0" * 64]}).json() == {
+        "detail": "study_ai_consent_required"
+    }
+    assert (
+        post(credits, upload_url, {**batch, "annotations": [{**row, "score": "2"}]}).status_code
+        == 422
+    )
+    assert post(credits, upload_url, {**batch, "annotations": [row, row]}).status_code == 422
+    assert (
+        post(
+            credits, upload_url, {**batch, "annotations": [row, {**row, "photo_id": str(uuid4())}]}
+        ).status_code
+        == 409
+    )
+    assert post(credits, upload_url, batch).json() == {"accepted": 3, "added": 3}
+    assert post(credits, upload_url, batch).json() == {"accepted": 3, "added": 3}
+    assert post(credits, upload_url, {**batch, **key()}).json() == {"accepted": 3, "added": 0}
+    assert post(
+        credits, upload_url, {**batch, **key(), "annotations": [{**row, "score": 5}]}
+    ).json() == {"detail": "study_ai_rating_conflict"}
+    assert act(credits, study, "close").status_code == 200
+    export_url = f"/{study}/exports"
+    assert post(credits, export_url, {**key(), "include_ai": True}).json() == {
+        "detail": "study_no_eligible_data"
+    }
+    assert act(credits, study, "open").status_code == 200
+    for index in range(3):
+        name = f"human-ai-fixture-{index}"
+        _, member = join(credits, code, "rater", name)
+        approve(credits, study, member, name)
+        login(credits, name)
+        rate(credits, study, index + 3)
+    login_owner(credits)
+    assert act(credits, study, "close").status_code == 200
+    raw = post(credits, export_url, key()).json()["id"]
+    export_key = key()
+    mixed = post(credits, export_url, {**export_key, "include_ai": True}).json()["id"]
+    assert post(credits, export_url, {**export_key, "include_ai": True}).json()["id"] == mixed
+    assert post(credits, export_url, export_key).status_code == 409
+    with (
+        ZipFile(BytesIO(credits.client.get(BASE + f"{export_url}/{raw}/content").content)) as human,
+        ZipFile(
+            BytesIO(credits.client.get(BASE + f"{export_url}/{mixed}/content").content)
+        ) as both,
+    ):
+        assert "mixed-annotations.csv" not in human.namelist()
+        assert all(
+            human.read(name) == both.read(name)
+            for name in ("labels.csv", "means.csv", "annotations.csv")
+        )
+        rows = list(csv.DictReader(both.read("mixed-annotations.csv").decode().splitlines()))
+        assert {row["image"] for row in rows} == {f"images/{photo_id}.jpg"}
+        assert {row["score"] for row in rows if row["source"] == "human"} == {"3", "4", "5"}
+        ai = [row for row in rows if row["source"] == "ai"]
+        assert [row["rater_id"] for row in ai] == ["agent-1", "agent-2", "agent-3"]
+        assert {row["model_version"] for row in ai} == {"fixture-model-v2"}
+        assert {row["review_reference"] for row in ai} == {"fixture-review-v1"}
+    from aevyra_api.studies.exports import materialize
+
+    root = tmp_path / "mixed"
+    materialize(data, UUID(mixed), root)
+    assert (root / "mixed-annotations.csv").is_file()
+    assert (root / "images" / f"{photo_id}.jpg").is_file()
+    login(credits, "ai-fixture-contributor")
+    assert post(credits, f"/{study}/withdraw", key()).status_code == 200
+    with credits.sessions() as session:
+        assert session.scalar(select(func.count()).select_from(AIAnnotation)) == 0
+    login_owner(credits)
+    assert credits.client.get(BASE + f"{export_url}/{mixed}/content").status_code == 410
 
 
 def test_full_fixture_collection_rating_export_and_withdrawal(credits, tmp_path):
@@ -406,7 +522,8 @@ def test_consent_is_immutable_and_old_acceptance_cannot_authorize_new_work(credi
 
 
 def test_holdout_custody_partition_and_seal_are_not_owner_overrides(credits, tmp_path):
-    setup(credits, tmp_path)
+    data = setup(credits, tmp_path)
+    data.settings.study_ai_import_enabled = True
     custodian = register(credits.client, "fixture-holdout-custodian")
     login_owner(credits)
     development, dev_code = create(credits)
@@ -473,6 +590,7 @@ def test_holdout_custody_partition_and_seal_are_not_owner_overrides(credits, tmp
     assert credits.client.get(BASE + f"/{study}/audit").status_code == 403
     assert credits.client.get(BASE + f"/{study}/quality").status_code == 403
     assert post(credits, f"/{study}/exports", key()).status_code == 403
+    assert credits.client.get(BASE + f"/{study}/ai-annotations/photos").status_code == 403
     login(credits, "fixture-holdout-custodian")
     assert (
         post(

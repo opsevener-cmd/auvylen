@@ -78,6 +78,23 @@ test("real browser/API study workflow: consent, verification, upload, independen
   await page.getByRole("button",{name:"Refresh study status",exact:true}).click();
   await page.getByRole("button",{name:"Approve portrait",exact:true}).click();
   await expect(page.getByText("Portrait approved",{exact:false})).toBeVisible();
+  const aiPanel = page.getByRole("region", {name: "Upload AI scores"});
+  const inventoryResponse = await page.request.get(`${base}/${study}/ai-annotations/photos`);
+  expect(inventoryResponse.status()).toBe(200);
+  const inventory = await inventoryResponse.json();
+  expect(inventory).toHaveLength(1);
+  await aiPanel.getByLabel("AI score file (JSON, 1–250 scores)").setInputFiles({
+    name: "generated-fixture-scores.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify([{
+      photo_id: inventory[0].photo_id, rater_id: "fixture-agent",
+      model_version: "fixture-model-v1", protocol_version: "fixture-rubric-v1", score: 4,
+    }])),
+  });
+  await aiPanel.getByLabel("Reviewed consent hashes, one per line").fill(inventory[0].consent_sha256);
+  await aiPanel.getByLabel("Private rights review reference").fill("authorized-generated-fixtures-v1");
+  await aiPanel.getByRole("checkbox").check();
+  await aiPanel.getByRole("button", {name: "Import AI scores", exact: true}).click();
+  await expect(aiPanel.getByRole("status")).toHaveText("1 scores accepted · 1 new scores saved");
   for(let i=0;i<3;i++) {
     const context=await browser.newContext({baseURL:origin});
     await login(context.request,`study-fixture-rater-${i}`);
@@ -96,6 +113,7 @@ test("real browser/API study workflow: consent, verification, upload, independen
   }
   await page.getByRole("button",{name:"Refresh study status",exact:true}).click();
   await page.getByRole("button",{name:"Close collection",exact:true}).click();
+  await page.getByLabel("Include a research CSV with human and AI scores labelled by source.").check();
   await page.getByRole("button",{name:"Create private development export",exact:true}).click();
   await expect(page.getByRole("button",{name:"Download verified private archive",exact:true})).toBeVisible();
   const archive=page.waitForEvent("download");await page.getByRole("button",{name:"Download verified private archive",exact:true}).click();
