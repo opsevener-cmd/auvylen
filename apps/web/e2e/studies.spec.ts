@@ -79,7 +79,9 @@ test("real browser/API study workflow: consent, verification, upload, independen
   await page.getByRole("button",{name:"Approve portrait",exact:true}).click();
   await expect(page.getByText("Portrait approved",{exact:false})).toBeVisible();
   const aiPanel = page.getByRole("region", {name: "Upload AI scores"});
-  const inventory = await (await page.request.get(`${base}/${study}/ai-annotations/photos`)).json();
+  const inventoryResponse = await page.request.get(`${base}/${study}/ai-annotations/photos`);
+  expect(inventoryResponse.status()).toBe(200);
+  const inventory = await inventoryResponse.json();
   expect(inventory).toHaveLength(1);
   await aiPanel.getByLabel("AI score file (JSON, 1–250 scores)").setInputFiles({
     name: "generated-fixture-scores.json", mimeType: "application/json",

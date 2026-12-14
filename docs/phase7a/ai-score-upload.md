@@ -10,7 +10,9 @@ process and provider, and the rights for pairing the resulting annotations with 
 historical human ratings. Record the review in your private records and enter an opaque
 reference in the portal. An earlier consent version can be used when its terms and
 applicable rights cover the intended use. Publishing a new version has no retroactive
-effect. Run the initial smoke check with authorized fixture portraits.
+effect. The sample consent prohibits sending portraits to third-party AI providers.
+Use a scoring process permitted by the recorded terms. Run the initial smoke check
+with authorized fixture portraits.
 
 ## Prepare and import a batch
 
