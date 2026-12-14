@@ -1,7 +1,7 @@
 """Study collection contracts. Consent is explicit; native labels are always 1–7."""
 
 from datetime import datetime
-from typing import Final, Literal
+from typing import Annotated, Final, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -97,6 +97,36 @@ class StudyCommand(Strict):
 
 class ExportCreate(StudyCommand):
     include_adjusted: bool = Field(default=False, strict=True)
+    include_ai: bool = Field(default=False, strict=True)
+
+
+StudyProvenance = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_./:@-]{0,79}$")]
+ConsentDigest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+
+
+class StudyAIAnnotation(Strict):
+    photo_id: UUID
+    rater_id: StudyProvenance
+    model_version: StudyProvenance
+    protocol_version: StudyProvenance
+    score: int = Field(ge=1, le=STUDY_RATING_MAX, strict=True)
+
+
+class StudyAIImport(StudyCommand):
+    annotations: list[StudyAIAnnotation] = Field(min_length=1, max_length=250)
+    reviewed_consent_sha256: list[ConsentDigest] = Field(min_length=1, max_length=250)
+    review_reference: StudyProvenance
+    rights_confirmed: Literal[True]
+
+
+class StudyAIImportView(Strict):
+    accepted: int
+    added: int
+
+
+class StudyAIPhoto(Strict):
+    photo_id: UUID
+    consent_sha256: ConsentDigest
 
 
 class ConsentView(Strict):

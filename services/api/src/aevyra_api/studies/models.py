@@ -156,6 +156,22 @@ class Assignment(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class AIAnnotation(Base):
+    __tablename__ = "collection_ai_annotations"
+    __table_args__ = (
+        UniqueConstraint("photo_id", "rater_id", name="uq_collection_ai_photo_rater"),
+        CheckConstraint("score BETWEEN 1 AND 5", name="ck_collection_ai_score"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    photo_id: Mapped[UUID] = mapped_column(ForeignKey("collection_photos.id"))
+    rater_id: Mapped[str] = mapped_column(String(80))
+    model_version: Mapped[str] = mapped_column(String(80))
+    protocol_version: Mapped[str] = mapped_column(String(80))
+    review_reference: Mapped[str] = mapped_column(String(80))
+    score: Mapped[int] = mapped_column(Integer)
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class StudyExport(Base):
     __tablename__ = "collection_exports"
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)

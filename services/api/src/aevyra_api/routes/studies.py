@@ -15,6 +15,9 @@ from aevyra_contracts.studies import (
     PhotoView,
     RatingSubmit,
     StudyAction,
+    StudyAIImport,
+    StudyAIImportView,
+    StudyAIPhoto,
     StudyCommand,
     StudyCreate,
     StudyJoin,
@@ -31,6 +34,7 @@ from aevyra_api.preferences.images import MAX_UPLOAD_BYTES, decode_image_bytes
 from aevyra_api.routes.accounts import CurrentUser, config, csrf, rate, sessions
 from aevyra_api.routes.owner import Owner
 from aevyra_api.routes.preferences import upload_slots
+from aevyra_api.studies.ai_annotations import MAX_AI_IMPORT_BYTES, AIImports, require_ai_import
 from aevyra_api.studies.exports import Exports
 from aevyra_api.studies.models import ConsentVersion, Receipt, StudyAudit
 from aevyra_api.studies.service import Studies
@@ -51,6 +55,7 @@ def status(request: Request, user: CurrentUser) -> dict[str, bool | int]:
     s = config(request)
     return {
         "enabled": s.study_collection_enabled and s.research_mode,
+        "ai_import_enabled": user.role == "owner" and s.study_ai_import_enabled,
         "real_collection_enabled": s.study_real_collection_enabled,
         "owner": user.role == "owner",
         "consumer_scoring_enabled": False,
@@ -166,6 +171,35 @@ def photo_delete(
     data = service(request)
     data.delete_photo(user.id, study_id, photo_id, token(request), body.idempotency_key)
     return {"deleted": True, "cleanup_pending": data.drain(study_id) > 0}
+
+
+@router.get("/{study_id}/ai-annotations/photos", response_model=list[StudyAIPhoto])
+def ai_inventory(study_id: UUID, request: Request, user: Owner) -> list[StudyAIPhoto]:
+    rate(request, "study-ai-import", 30, user.public_user_id)
+    return AIImports(service(request)).inventory(user.id, study_id, token(request))
+
+
+@router.post(
+    "/{study_id}/ai-annotations",
+    response_model=StudyAIImportView,
+    dependencies=[Depends(csrf)],
+)
+async def import_ai(study_id: UUID, request: Request, user: Owner) -> StudyAIImportView:
+    data = service(request)
+    require_ai_import(data)
+    await run_in_threadpool(rate, request, "study-ai-import", 30, user.public_user_id)
+    if request.headers.get("content-type", "").split(";", 1)[0].strip() != "application/json":
+        raise DomainError("study_ai_invalid_payload", 415)
+    payload = bytearray()
+    async for chunk in request.stream():
+        if len(payload) + len(chunk) > MAX_AI_IMPORT_BYTES:
+            raise DomainError("study_ai_payload_size", 413)
+        payload.extend(chunk)
+    try:
+        body = StudyAIImport.model_validate_json(payload)
+    except ValidationError:
+        raise DomainError("study_ai_invalid_payload", 422) from None
+    return await run_in_threadpool(AIImports(data).save, user.id, study_id, token(request), body)
 
 
 @router.post(
@@ -298,6 +332,7 @@ def export(study_id: UUID, body: ExportCreate, request: Request, user: Owner) ->
         token(request),
         body.idempotency_key,
         include_adjusted=body.include_adjusted,
+        include_ai=body.include_ai,
     )
 
 
