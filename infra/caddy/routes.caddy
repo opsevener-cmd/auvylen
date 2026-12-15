@@ -3,7 +3,11 @@ encode zstd gzip
 request_body @preference_upload {
 	max_size 6MB
 }
-@other_requests not path /api/v1/research/preferences/datasets/*/images /api/v1/photo-check/analyses
+@external_import path /api/v1/research/studies/*/external-imports
+request_body @external_import {
+	max_size 210MB
+}
+@other_requests not path /api/v1/research/studies/*/external-imports /api/v1/research/preferences/datasets/*/images /api/v1/photo-check/analyses
 request_body @other_requests {
 	max_size 1MB
 }

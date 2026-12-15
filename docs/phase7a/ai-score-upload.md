@@ -105,8 +105,9 @@ merge commit SHA and run this block. The subshell stops at the first failing com
 )
 ```
 
-Expect Alembic to report `0015_study_ai_annotations (head)` and no pending schema
-operations. A new deployment defaults the portal to off. When the study's existing
+Expect Alembic to report the reviewed release’s revision as `(head)` and no
+pending schema operations. The original AI score upload migration is
+`0015_study_ai_annotations`. A new deployment defaults the portal to off. When the study's existing
 collection settings are active, enable the portal by setting
 `STUDY_AI_IMPORT_ENABLED=true` in `.env.production` and applying:
 

@@ -1,5 +1,5 @@
 import {NextRequest} from "next/server";
-import {allowedApiPath, requestBodyLimit} from "@/lib/api-proxy-policy";
+import {allowedApiPath, isExternalImport, requestBodyLimit} from "@/lib/api-proxy-policy";
 import {getApiUrl} from "@/lib/environment";
 import {proxyOrigin} from "@/lib/proxy-origin";
 
@@ -24,8 +24,17 @@ async function proxy(request: NextRequest, context: {params: Promise<{path: stri
   }
   if (origin.origin !== null) headers.set("origin", origin.origin);
   try {
-    let body: Uint8Array<ArrayBuffer> | undefined;
-    if (request.method === "POST") {
+    const streamed = request.method === "POST" && isExternalImport(joined);
+    let body: RequestInit["body"];
+    if (streamed && request.body) {
+      const limit = requestBodyLimit(joined);
+      if (Number(request.headers.get("content-length")) > limit) {
+        return Response.json({detail: "study_external_size"}, {status: 413});
+      }
+      // The API enforces the byte cap even on chunked requests. Stream through this
+      // development proxy so a full batch does not have to fit in the web process.
+      body = request.body;
+    } else if (request.method === "POST") {
       const limit = requestBodyLimit(joined);
       const chunks: Uint8Array[] = [];
       let size = 0;
@@ -42,15 +51,19 @@ async function proxy(request: NextRequest, context: {params: Promise<{path: stri
           chunks.push(value);
         }
       }
-      body = new Uint8Array(size);
+      const payload = new Uint8Array(size);
       let offset = 0;
-      for (const chunk of chunks) {body.set(chunk, offset); offset += chunk.byteLength;}
+      for (const chunk of chunks) {payload.set(chunk, offset); offset += chunk.byteLength;}
+      body = payload;
     }
-    const response = await fetch(new URL(`/api/${joined}${request.nextUrl.search}`, getApiUrl()), {
-      method: request.method, headers, cache: "no-store",
-      body,
-      signal: AbortSignal.timeout(joined.startsWith("v1/research/preferences/datasets/") && joined.endsWith("/images") ? 125000 : 15000), redirect: "manual",
-    });
+    const imageUpload = joined.startsWith("v1/research/preferences/datasets/") && joined.endsWith("/images");
+    const init: RequestInit & {duplex?: "half"} = {
+      method: request.method, headers, cache: "no-store", body,
+      signal: AbortSignal.timeout(streamed ? 300000 : imageUpload ? 125000 : 15000),
+      redirect: "manual",
+    };
+    if (streamed && body) init.duplex = "half";
+    const response = await fetch(new URL(`/api/${joined}${request.nextUrl.search}`, getApiUrl()), init);
     const outgoing = new Headers({"Content-Type": response.headers.get("content-type") ?? "application/json", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"});
     if (joined.startsWith("v1/research/studies/") && response.headers.has("content-disposition")) outgoing.set("Content-Disposition", response.headers.get("content-disposition")!);
     for (const cookie of response.headers.getSetCookie()) outgoing.append("Set-Cookie", cookie);

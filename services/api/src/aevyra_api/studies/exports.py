@@ -23,10 +23,12 @@ from aevyra_api.credits.codes import aware
 from aevyra_api.credits.models import User
 from aevyra_api.entitlements import require_owner
 from aevyra_api.studies.ai_annotations import require_ai_import
+from aevyra_api.studies.external import eligible_external
 from aevyra_api.studies.models import (
     AIAnnotation,
     Assignment,
     ConsentVersion,
+    ExternalPortrait,
     Member,
     Photo,
     Receipt,
@@ -89,11 +91,16 @@ def eligible(
     return [(p, grouped[p.id]) for p in photos if len(grouped.get(p.id, [])) >= min_raters]
 
 
-def mixed_annotations(session: Session, rows: list[tuple[Photo, list[Assignment]]]) -> bytes:
+def mixed_annotations(
+    session: Session,
+    rows: list[tuple[Photo, list[Assignment]]],
+    external: list[tuple[Photo, ExternalPortrait]],
+) -> bytes:
     ai_by_photo: dict[UUID, list[AIAnnotation]] = {}
+    ids = [photo.id for photo, _ in [*rows, *external]]
     for annotation in session.scalars(
         select(AIAnnotation)
-        .where(AIAnnotation.photo_id.in_([photo.id for photo, _ in rows]))
+        .where(AIAnnotation.photo_id.in_(ids))
         .order_by(AIAnnotation.photo_id, AIAnnotation.rater_id)
     ):
         ai_by_photo.setdefault(annotation.photo_id, []).append(annotation)
@@ -118,17 +125,13 @@ def mixed_annotations(session: Session, rows: list[tuple[Photo, list[Assignment]
             "protocol_version",
             "review_reference",
             "imported_at",
+            "source_type",
+            "dataset",
         ]
     )
-    for photo, assignments in rows:
-        subject = person_ids[photo.member_id]
-        name = f"images/{photo.id}.jpg"
-        for assignment in assignments:
-            writer.writerow(
-                [name, subject, "human", person_ids[assignment.member_id], assignment.score]
-                + [""] * 4
-            )
-        for annotation in ai_by_photo.get(photo.id, []):
+
+    def write_ai(photo_id: UUID, name: str, subject: UUID | str, kind: str, dataset: str) -> None:
+        for annotation in ai_by_photo.get(photo_id, []):
             writer.writerow(
                 [
                     name,
@@ -140,8 +143,40 @@ def mixed_annotations(session: Session, rows: list[tuple[Photo, list[Assignment]
                     annotation.protocol_version,
                     annotation.review_reference,
                     aware(annotation.imported_at).isoformat(),
+                    kind,
+                    dataset,
                 ]
             )
+
+    for photo, assignments in rows:
+        assert photo.member_id is not None
+        subject = person_ids[photo.member_id]
+        name = f"images/{photo.id}.jpg"
+        for assignment in assignments:
+            writer.writerow(
+                [
+                    name,
+                    subject,
+                    "human",
+                    person_ids[assignment.member_id],
+                    assignment.score,
+                    "",
+                    "",
+                    "",
+                    "",
+                    "participant",
+                    "",
+                ]
+            )
+        write_ai(photo.id, name, subject, "participant", "")
+    for photo, source in external:
+        write_ai(
+            photo.id,
+            f"external-images/{photo.id}.jpg",
+            source.subject_id,
+            "external_dataset",
+            source.dataset,
+        )
     return output.getvalue().encode()
 
 
@@ -158,6 +193,7 @@ class Exports:
         *,
         include_adjusted: bool = False,
         include_ai: bool = False,
+        include_external: bool = False,
     ) -> ExportView:
         self.data.enabled()
         if include_ai:
@@ -186,14 +222,20 @@ class Exports:
                     raise DomainError("study_export_integrity", 503)
                 with ZipFile(BytesIO(stored)) as archived:
                     names = archived.namelist()
-                    if ("adjusted.csv" in names) != include_adjusted or (
-                        "mixed-annotations.csv" in names
-                    ) != include_ai:
+                    if (
+                        ("adjusted.csv" in names) != include_adjusted
+                        or ("mixed-annotations.csv" in names) != include_ai
+                        or ("external-portraits.json" in names) != include_external
+                    ):
                         raise DomainError("study_request_conflict", 409)
                 return export_view(previous)
             rows = eligible(session, study, min_raters=self.data.settings.study_export_min_raters)
-            if not rows:
+            external = eligible_external(session, study.id) if include_external else []
+            if include_external and not external:
+                raise DomainError("study_external_no_export_data", 409)
+            if not rows and (not external or include_adjusted):
                 raise DomainError("study_no_eligible_data", 409)
+            image_count = len(rows) + len(external)
             export_id = uuid4()
             bundle, subjects = self.bundle(
                 session,
@@ -202,6 +244,7 @@ class Exports:
                 export_id,
                 include_adjusted=include_adjusted,
                 include_ai=include_ai,
+                external=external,
             )
             artifact, digest = self.data.export_store().put(study.id, bundle)
             try:
@@ -213,7 +256,7 @@ class Exports:
                     artifact_id=artifact,
                     sha256=digest,
                     revision=study.revision,
-                    images=len(rows),
+                    images=image_count,
                     subjects=subjects,
                     expires_at=now() + timedelta(hours=24),
                 )
@@ -226,10 +269,11 @@ class Exports:
                     str(study.id),
                     details={
                         "export": str(export_id),
-                        "images": len(rows),
+                        "images": image_count,
                         "subjects": subjects,
                         "revision": study.revision,
                         "include_ai": include_ai,
+                        "include_external": include_external,
                     },
                 )
                 result = export_view(row)
@@ -291,11 +335,13 @@ class Exports:
         *,
         include_adjusted: bool = False,
         include_ai: bool = False,
+        external: list[tuple[Photo, ExternalPortrait]] | None = None,
     ) -> tuple[bytes, int]:
         # numpy-backed; imported only when an export is built.
         from aevyra_inference.native_data import Collection, Rights
         from aevyra_inference.rating_quality import fit_rater_model, reliability
 
+        external = external or []
         output = BytesIO()
         means, annotations, labels = StringIO(), StringIO(), StringIO()
         mw, aw, lw = csv.writer(means), csv.writer(annotations), csv.writer(labels)
@@ -313,6 +359,7 @@ class Exports:
         private_images: dict[str, dict[str, str]] = {}
         with ZipFile(output, "w", compression=ZIP_STORED, allowZip64=False) as archive:
             for photo, ratings in rows:
+                assert photo.member_id is not None and photo.consent_id is not None
                 member = session.get(Member, photo.member_id)
                 assert member is not None and photo.artifact_id is not None
                 subject = str(member.person_id)
@@ -378,7 +425,11 @@ class Exports:
                 name = "images/" + str(photo.id) + ".jpg"
                 # Metadata snapshot only: browsers never download the source portraits.
                 assert photo.artifact_sha256 is not None
-                private_images[name] = {"photo_id": str(photo.id), "sha256": photo.artifact_sha256}
+                private_images[name] = {
+                    "photo_id": str(photo.id),
+                    "sha256": photo.artifact_sha256,
+                    "source_type": "participant",
+                }
                 counts = [0] * STUDY_RATING_MAX
                 for a in ratings:
                     # The database allows a wider legacy range; never clip or rescale a vote.
@@ -467,26 +518,83 @@ class Exports:
                         quality, sort_keys=True, allow_nan=False
                     ).encode(),
                 }
-            collection = Collection(
-                name="Auvylen consented development collection " + str(study.id),
-                rights=rights,
-                synthetic=study.fixture_only,
-                rating_max=STUDY_RATING_MAX,
-                encoder_rights_review="Separate encoder review required; commercial use forbidden",
-                annotator_population="Verified voluntary adult raters; repeats excluded",
-                rating_protocol_reference=f"study-export:{export_id}; 1–5, development only",
-            )
-            files = {
-                "labels.csv": labels.getvalue().encode(),
-                "means.csv": means.getvalue().encode(),
-                **candidate_files,
-                "annotations.csv": annotations.getvalue().encode(),
-                "collection.json": collection.model_dump_json(indent=2).encode(),
-                "consents.json": json.dumps(grants, sort_keys=True, ensure_ascii=False).encode(),
-                "receipts.json": json.dumps(receipts, sort_keys=True).encode(),
-            }
+            files: dict[str, bytes] = {}
+            if rows:
+                collection = Collection(
+                    name="Auvylen consented development collection " + str(study.id),
+                    rights=rights,
+                    synthetic=study.fixture_only,
+                    rating_max=STUDY_RATING_MAX,
+                    encoder_rights_review=(
+                        "Separate encoder review required; commercial use forbidden"
+                    ),
+                    annotator_population="Verified voluntary adult raters; repeats excluded",
+                    rating_protocol_reference=f"study-export:{export_id}; 1–5, development only",
+                )
+                files = {
+                    "labels.csv": labels.getvalue().encode(),
+                    "means.csv": means.getvalue().encode(),
+                    **candidate_files,
+                    "annotations.csv": annotations.getvalue().encode(),
+                    "collection.json": collection.model_dump_json(indent=2).encode(),
+                    "consents.json": json.dumps(
+                        grants, sort_keys=True, ensure_ascii=False
+                    ).encode(),
+                    "receipts.json": json.dumps(receipts, sort_keys=True).encode(),
+                }
+            if external:
+                provenance = []
+                external_labels = []
+                for photo, source in external:
+                    assert photo.artifact_sha256 is not None
+                    image = f"external-images/{photo.id}.jpg"
+                    private_images[image] = {
+                        "photo_id": str(photo.id),
+                        "sha256": photo.artifact_sha256,
+                        "source_type": "external_dataset",
+                        "rights_sha256": source.rights_sha256,
+                    }
+                    provenance.append(
+                        {
+                            "image": image,
+                            "photo_id": str(photo.id),
+                            "source_type": "external_dataset",
+                            "import_batch_id": str(source.import_batch_id),
+                            **{
+                                name: getattr(source, name)
+                                for name in (
+                                    "filename",
+                                    "dataset",
+                                    "subject_id",
+                                    "age",
+                                    "sex",
+                                    "source_url",
+                                    "licence",
+                                    "attribution",
+                                    "consent_scope_status",
+                                    "file_sha256",
+                                    "review_reference",
+                                    "rights_sha256",
+                                )
+                            },
+                        }
+                    )
+                    external_labels.append(
+                        {
+                            "photo_id": str(photo.id),
+                            "image": image,
+                            "source": "external_label",
+                            "labels": source.external_labels,
+                        }
+                    )
+                files["external-portraits.json"] = json.dumps(
+                    provenance, ensure_ascii=False
+                ).encode()
+                files["external-labels.json"] = json.dumps(
+                    external_labels, ensure_ascii=False
+                ).encode()
             if include_ai:
-                files["mixed-annotations.csv"] = mixed_annotations(session, rows)
+                files["mixed-annotations.csv"] = mixed_annotations(session, rows, external)
             for name, payload in files.items():
                 archive.writestr(name, payload)
                 hashes[name] = hashlib.sha256(payload).hexdigest()
@@ -495,8 +603,8 @@ class Exports:
                 "partition": "development",
                 "independent_external_holdout": False,
                 "native_scale": [1, STUDY_RATING_MAX],
-                "min_raters": min(len(r) for _, r in rows),
-                "aesthetic_labels": "labels.csv",
+                "min_raters": min((len(r) for _, r in rows), default=None),
+                "aesthetic_labels": "labels.csv" if rows else None,
                 "fixture_only": study.fixture_only,
                 "study_id": str(study.id),
                 "export_id": str(export_id),
@@ -504,18 +612,23 @@ class Exports:
                 "sha256": hashes,
                 "private_images": private_images,
                 "include_adjusted": include_adjusted,
-                "default_training_labels": "means.csv",
+                "default_training_labels": "means.csv" if rows else None,
                 "deletion": "Recheck live status before every use; downloads cannot be recalled",
                 "split_policy": (
                     "Internal splits are development diagnostics, not external holdouts"
                 ),
             }
+            if external:
+                manifest["external_research"] = {
+                    "portraits": "external-portraits.json",
+                    "labels": "external-labels.json",
+                }
             if include_ai:
                 manifest["mixed_annotations"] = "mixed-annotations.csv"
             archive.writestr("manifest.json", json.dumps(manifest, sort_keys=True).encode())
         if output.tell() > MAX_EXPORT:
             raise DomainError("study_export_limit", 413)
-        return output.getvalue(), len(subjects)
+        return output.getvalue(), len(subjects) + len(external)
 
 
 def dataset_plan(
@@ -611,6 +724,8 @@ def materialize(
                     and len(manifest.get("private_images", {})) != row.images
                 ):
                     raise ValueError("Incomplete private image inventory")
+                if commercial_consents and manifest.get("external_research"):
+                    raise ValueError("Use an export without the external research subset")
                 paths = [*manifest["sha256"], *manifest.get("private_images", {}), "manifest.json"]
                 if any(Path(name).is_absolute() or ".." in Path(name).parts for name in paths):
                     raise ValueError("Invalid snapshot path")
@@ -640,17 +755,30 @@ def materialize(
                         or photo.artifact_id is None
                         or aware(photo.expires_at) <= now()
                         or photo.artifact_sha256 != ref["sha256"]
-                        or name != "images/" + str(photo.id) + ".jpg"
                     ):
                         raise ValueError("Private image unavailable or changed")
-                    member = session.get(Member, photo.member_id)
-                    if (
-                        member is None
-                        or not member.active
-                        or not member.approved
-                        or not member.verification_reference
-                    ):
-                        raise ValueError("Contributor no longer verified")
+                    if photo.source_type == "external_dataset":
+                        source = session.get(ExternalPortrait, photo.id)
+                        if (
+                            source is None
+                            or source.rights_sha256 != ref.get("rights_sha256")
+                            or name != f"external-images/{photo.id}.jpg"
+                            or ref.get("source_type") != "external_dataset"
+                        ):
+                            raise ValueError(
+                                "External portrait rights record unavailable or changed"
+                            )
+                    else:
+                        member = session.get(Member, photo.member_id) if photo.member_id else None
+                        if (
+                            member is None
+                            or not member.active
+                            or not member.approved
+                            or not member.verification_reference
+                            or name != f"images/{photo.id}.jpg"
+                            or ref.get("source_type", "participant") != "participant"
+                        ):
+                            raise ValueError("Contributor no longer verified")
                     payload = data.store(study).read(study.id, photo.artifact_id)
                     if hashlib.sha256(payload).hexdigest() != ref["sha256"]:
                         raise ValueError("Private image integrity failure")

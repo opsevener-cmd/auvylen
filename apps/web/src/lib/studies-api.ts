@@ -1,12 +1,12 @@
 import {z} from "zod";
-import type {CollectionStudy, StudyAIAnnotation, StudyAIImportResult, StudyAssignment, StudyExport, StudyPhoto} from "@auvylen/contracts";
+import type {CollectionStudy, StudyAIAnnotation, StudyAIImportResult, StudyAssignment, StudyExport, StudyExternalImportResult, StudyPhoto} from "@auvylen/contracts";
 export const studiesPath = "/research/studies";
 const member = z.object({id: z.uuid(), role: z.string(), approved: z.boolean(), active: z.boolean(), verification_reference: z.string().nullable()});
-export const studyPhotoSchema: z.ZodType<StudyPhoto> = z.object({id: z.uuid(), review: z.string(), pose: z.string(), lighting: z.string(), rating_count: z.number().int().nonnegative(), created_at: z.string()});
+export const studyPhotoSchema: z.ZodType<StudyPhoto> = z.object({id: z.uuid(), source_type: z.enum(["participant", "external_dataset"]).default("participant"), review: z.string(), pose: z.string(), lighting: z.string(), rating_count: z.number().int().nonnegative(), created_at: z.string()});
 export const studySchema: z.ZodType<CollectionStudy> = z.object({id: z.uuid(), title: z.string(), partition: z.enum(["development", "holdout"]), status: z.string(), fixture_only: z.boolean(), retention_days: z.number().int(), can_manage: z.boolean(), can_administer: z.boolean(), consent: z.object({id: z.uuid(), version: z.number().int(), sha256: z.string(), text_en: z.string(), text_zh: z.string(), contact_en: z.string(), contact_zh: z.string(), rights_reference: z.string(), created_at: z.string()}).nullable(), memberships: z.array(member), members: z.array(member), photos: z.array(studyPhotoSchema), seal_sha256: z.string().nullable(), revision: z.number().int(), photo_count: z.number().int(), rating_count: z.number().int()});
 export const studyAssignmentSchema: z.ZodType<StudyAssignment> = z.object({id: z.uuid(), expires_at: z.string(), not_before: z.string()});
 export const studyExportSchema: z.ZodType<StudyExport> = z.object({id: z.uuid(), status: z.string(), sha256: z.string(), images: z.number().int(), subjects: z.number().int(), expires_at: z.string()});
-export const studyStatusSchema = z.object({enabled: z.boolean(), ai_import_enabled: z.boolean().default(false), real_collection_enabled: z.boolean(), owner: z.boolean(), consumer_scoring_enabled: z.literal(false), export_min_raters: z.number().int().min(3)});
+export const studyStatusSchema = z.object({enabled: z.boolean(), ai_import_enabled: z.boolean().default(false), external_import_enabled: z.boolean().default(false), real_collection_enabled: z.boolean(), owner: z.boolean(), consumer_scoring_enabled: z.literal(false), export_min_raters: z.number().int().min(3)});
 export const studyAIReference = /^[A-Za-z0-9][A-Za-z0-9_.\/:@-]{0,79}$/;
 export const studyConsentDigest = /^[a-f0-9]{64}$/;
 const provenance = z.string().trim().regex(studyAIReference);
@@ -20,6 +20,14 @@ export const studyAIFileSchema: z.ZodType<StudyAIAnnotation[]> = z.array(z.stric
 export const studyAIImportSchema: z.ZodType<StudyAIImportResult> = z.object({
   accepted: z.number().int().positive(),
   added: z.number().int().nonnegative(),
+});
+export const studyExternalImportSchema: z.ZodType<StudyExternalImportResult> = z.object({
+  batch_id: z.uuid(), imported: z.number().int().nonnegative(),
+  existing: z.number().int().nonnegative(), rejected: z.number().int().nonnegative(),
+  rows: z.array(z.object({
+    filename: z.string(), status: z.enum(["imported", "existing", "rejected"]),
+    photo_id: z.uuid().nullable(), reason: z.string().nullable(),
+  })),
 });
 export const studyErrors: Record<string, string> = {
   study_disabled: "Research collection is disabled. No participant data can be collected.",
@@ -59,6 +67,13 @@ export const studyErrors: Record<string, string> = {
   study_export_limit: "The export exceeds the 64 MiB safety limit. Use a smaller approved study.",
   study_export_scale_mismatch: "Some saved ratings are outside the 1–5 scale. Start a new study; old ratings are never rescaled.",
   study_consent_placeholders: "Replace every [bracketed] item in the consent and contact text before publishing a real study.",
+  study_external_disabled: "External portrait import is disabled.",
+  study_external_unavailable: "Select an open, paused, or closed development study.",
+  study_external_payload: "Choose a ZIP or JPG files and a CSV or JSON manifest.",
+  study_external_size: "The external portrait batch exceeds 200 MiB.",
+  study_external_review: "Confirm the research rights and enter a private review reference.",
+  study_external_no_export_data: "There are no eligible external portraits in this study.",
+  study_ai_external_rights_required: "Enter the reviewed external rights hashes from the inventory.",
   study_ai_disabled: "AI score upload is disabled.",
   study_ai_unavailable: "Open the development study before importing AI scores.",
   study_ai_invalid_payload: "Use the AI score JSON format shown in the portal.",

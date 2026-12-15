@@ -678,6 +678,7 @@ class Studies:
                 PhotoView(
                     id=p.id,
                     review=p.review,
+                    source_type=cast(Literal["participant", "external_dataset"], p.source_type),
                     pose=p.pose,
                     lighting=p.lighting,
                     rating_count=rating_counts.get(p.id, 0),
@@ -921,6 +922,8 @@ class Studies:
                 {"photo": str(photo.id), **body.model_dump(mode="json")},
             ):
                 return
+            if body.approved and photo.source_type == "external_dataset":
+                raise DomainError("study_external_review", 409)
             if body.approved and photo.artifact_id is None:
                 raise DomainError("study_not_found", 404)
             if not body.approved:
@@ -1131,7 +1134,11 @@ class Studies:
                 raise DomainError("study_request_conflict", 409)
             assignment = self.owned_assignment(session, study, user, assignment_id)
             photo = session.get(Photo, assignment.photo_id)
-            contributor = None if photo is None else session.get(Member, photo.member_id)
+            contributor = (
+                None
+                if photo is None or photo.member_id is None
+                else session.get(Member, photo.member_id)
+            )
             if (
                 photo is None
                 or photo.review != "APPROVED"

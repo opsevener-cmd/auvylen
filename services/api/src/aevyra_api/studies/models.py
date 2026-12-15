@@ -103,11 +103,21 @@ class Receipt(Base):
 
 class Photo(Base):
     __tablename__ = "collection_photos"
-    __table_args__ = (UniqueConstraint("member_id", "request_key", name="uq_collection_upload"),)
+    __table_args__ = (
+        UniqueConstraint("member_id", "request_key", name="uq_collection_upload"),
+        CheckConstraint(
+            "(source_type = 'participant' AND member_id IS NOT NULL AND consent_id IS NOT NULL) "
+            "OR (source_type = 'external_dataset' AND member_id IS NULL AND consent_id IS NULL)",
+            name="ck_collection_photo_source",
+        ),
+    )
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     study_id: Mapped[UUID] = mapped_column(ForeignKey("collection_studies.id"), index=True)
-    member_id: Mapped[UUID] = mapped_column(ForeignKey("collection_members.id"), index=True)
-    consent_id: Mapped[UUID] = mapped_column(ForeignKey("collection_consent_versions.id"))
+    member_id: Mapped[UUID | None] = mapped_column(ForeignKey("collection_members.id"), index=True)
+    consent_id: Mapped[UUID | None] = mapped_column(ForeignKey("collection_consent_versions.id"))
+    source_type: Mapped[str] = mapped_column(
+        String(20), default="participant", server_default="participant"
+    )
     request_key: Mapped[str] = mapped_column(String(40))
     artifact_id: Mapped[UUID | None] = mapped_column(Uuid)
     sha256: Mapped[str | None] = mapped_column(String(64), unique=True)
@@ -117,6 +127,35 @@ class Photo(Base):
     lighting: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class ExternalPortrait(Base):
+    __tablename__ = "collection_external_portraits"
+    __table_args__ = (
+        UniqueConstraint("dataset_key", "subject_key", name="uq_collection_external_subject"),
+        CheckConstraint("age >= 18", name="ck_collection_external_adult"),
+        CheckConstraint(
+            "consent_scope_status = 'external_research_allowed'",
+            name="ck_collection_external_scope",
+        ),
+    )
+    photo_id: Mapped[UUID] = mapped_column(ForeignKey("collection_photos.id"), primary_key=True)
+    import_batch_id: Mapped[UUID] = mapped_column(Uuid)
+    filename: Mapped[str] = mapped_column(String(200))
+    dataset: Mapped[str] = mapped_column(String(120))
+    dataset_key: Mapped[str] = mapped_column(String(120))
+    subject_id: Mapped[str] = mapped_column(String(80))
+    subject_key: Mapped[str] = mapped_column(String(80))
+    age: Mapped[int] = mapped_column(Integer)
+    sex: Mapped[str] = mapped_column(String(40))
+    source_url: Mapped[str] = mapped_column(String(2083))
+    licence: Mapped[str] = mapped_column(String(500))
+    attribution: Mapped[str] = mapped_column(String(500))
+    consent_scope_status: Mapped[str] = mapped_column(String(30))
+    file_sha256: Mapped[str] = mapped_column(String(64), unique=True)
+    review_reference: Mapped[str] = mapped_column(String(80))
+    rights_sha256: Mapped[str] = mapped_column(String(64))
+    external_labels: Mapped[dict[str, object]] = mapped_column(JSON)
 
 
 class Assignment(Base):
