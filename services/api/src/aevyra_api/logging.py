@@ -28,6 +28,10 @@ class JsonFormatter(logging.Formatter):
                 "error_type": getattr(record, "error_type", exception_type),
                 # Fixed-vocabulary provider detail, e.g. Gemini's finishReason.
                 "detail": getattr(record, "detail", None),
+                # Upload transport diagnostics: byte counts and fixed-vocabulary stages only.
+                "received_bytes": getattr(record, "received_bytes", None),
+                "stage": getattr(record, "stage", None),
+                "drained": getattr(record, "drained", None),
             }
         )
 

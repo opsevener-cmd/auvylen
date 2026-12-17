@@ -116,7 +116,7 @@ test("real browser/API study workflow: consent, verification, upload, independen
   await externalPanel.getByRole("checkbox").check();
   await page.route("**/external-imports", route => route.abort("failed"), {times: 1});
   await externalPanel.getByRole("button", {name: "Import reviewed portraits"}).click();
-  await expect(page.getByText(/Upload interrupted\. Check the connection/)).toBeVisible();
+  await expect(page.getByText(/The connection closed before the server answered \(no HTTP status\)/)).toBeVisible();
   await externalPanel.getByRole("button", {name: "Import reviewed portraits"}).click();
   await expect(externalPanel.getByRole("status")).toHaveText("1 imported · 0 already present · 0 rejected");
   const mapping = page.waitForEvent("download");
