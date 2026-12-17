@@ -188,6 +188,9 @@ services:
     networks: [data]
   proxy:
     image: caddy:2-alpine
+    # Recreate old proxies on upgrade. A changed bind-mounted file alone does not reload Caddy.
+    labels:
+      org.auvylen.routes-revision: "external-import-2"
     environment:
       AEVYRA_DOMAIN: ${AEVYRA_DOMAIN:?Set the public hostname without a scheme or path}
       # Internal Compose traffic must not use a managed host's outbound proxy.

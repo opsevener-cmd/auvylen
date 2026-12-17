@@ -116,14 +116,83 @@ def package(
         yield names, read
 
 
+RESEARCH_SCOPE = "research_approved_asserted_by_owner; commercial_training_scope_not_verified"
+SOURCE_COLUMNS = (
+    "photo_key",
+    "ember_score_1to7",
+    "ember_score_1to5_converted",
+    "external_crowd_mean_1to7",
+    "external_crowd_n_raters",
+)
+
+
+def normalize_row(fields: dict[str, object]) -> ExternalPortraitRow:
+    alias = fields.pop("license", None)
+    if alias:
+        if fields.get("licence") and fields["licence"] != alias:
+            raise ValueError("conflicting_licences")
+        fields["licence"] = alias
+    asserted = fields.get("consent_scope_status") == RESEARCH_SCOPE
+    if asserted:
+        fields["consent_scope_status"] = "external_research_allowed"
+    if "external_labels_json" in fields and "external_labels" in fields:
+        raise ValueError("invalid_external_labels")
+    labels = fields.pop("external_labels_json", fields.get("external_labels", {}))
+    if isinstance(labels, str):
+        labels = json.loads(labels or "{}")
+    if not isinstance(labels, dict):
+        raise ValueError("invalid_external_labels")
+    # Keep original source columns separate from any typed values already in the JSON.
+    source = {key: fields.pop(key) for key in SOURCE_COLUMNS if key in fields}
+    if asserted:
+        source["consent_scope_status"] = RESEARCH_SCOPE
+    if source:
+        if "manifest_columns" in labels:
+            raise ValueError("invalid_external_labels")
+        labels = {**labels, "manifest_columns": source}
+    fields["external_labels"] = labels
+    return ExternalPortraitRow.model_validate(fields)
+
+
+def select_manifest(
+    names: set[str], read: ReadFile, manifest: tuple[str, BinaryIO] | None
+) -> tuple[str, bytes]:
+    # Never extract archive paths. Only root metadata can be a manifest or sidecar.
+    metadata = {n for n in names if "/" not in n and n.lower().endswith((".csv", ".json"))}
+    candidates = {n for n in metadata if "manifest" in n.lower()}
+    if manifest:
+        name, file = manifest
+        raw = _read(file, MAX_EXTERNAL_MANIFEST)
+        if candidates and (
+            len(candidates) != 1 or read(next(iter(candidates)), MAX_EXTERNAL_MANIFEST) != raw
+        ):
+            raise ValueError("conflicting_manifests")
+    else:
+        if len(candidates) != 1:
+            raise ValueError("missing_or_ambiguous_manifest")
+        name = candidates.pop()
+        raw = read(name, MAX_EXTERNAL_MANIFEST)
+    names.difference_update(
+        n
+        for n in list(names)
+        if n in metadata
+        or ("/" not in n and n.lower().startswith("readme") and n.lower().endswith(".txt"))
+    )
+    return name, raw
+
+
 def manifest_rows(name: str, manifest: bytes) -> list[dict[str, object]]:
     contents = manifest.decode("utf-8-sig")
     if name.lower().endswith(".csv"):
         reader = csv.DictReader(StringIO(contents, newline=""), strict=True)
+        headers = reader.fieldnames or []
+        columns = set(headers)
+        required = set(ExternalPortraitRow.model_fields) - {"external_labels", "licence"}
         if (
-            reader.fieldnames is None
-            or set(reader.fieldnames) != set(ExternalPortraitRow.model_fields)
-            or len(reader.fieldnames) != len(ExternalPortraitRow.model_fields)
+            not required.issubset(columns)
+            or not columns.intersection({"licence", "license"})
+            or len(headers) != len(columns)
+            or "" in columns
         ):
             raise ValueError("invalid_manifest_columns")
         return list(islice(reader, MAX_EXTERNAL_BATCH + 1))
@@ -198,16 +267,7 @@ class ExternalImports:
                 store = self.data.store(study)
                 try:
                     with package(pictures, archive) as (names, read):
-                        if manifest:
-                            name, file = manifest
-                            raw = _read(file, MAX_EXTERNAL_MANIFEST)
-                        else:
-                            candidates = names & {"manifest.csv", "manifest.json"}
-                            if len(candidates) != 1:
-                                raise ValueError("missing_or_ambiguous_manifest")
-                            name = candidates.pop()
-                            raw = read(name, MAX_EXTERNAL_MANIFEST)
-                            names.remove(name)
+                        name, raw = select_manifest(names, read, manifest)
                         rows = manifest_rows(name, raw)
                         if not 1 <= len(rows) <= MAX_EXTERNAL_BATCH:
                             raise ValueError("manifest_row_limit")
@@ -232,6 +292,7 @@ class ExternalImports:
                         "invalid_archive",
                         "file_too_large",
                         "invalid_manifest_columns",
+                        "conflicting_manifests",
                         "invalid_manifest",
                         "missing_or_ambiguous_manifest",
                         "manifest_row_limit",
@@ -314,9 +375,8 @@ class ExternalImports:
                 if name is None or names_in_manifest[name] != 1:
                     raise ValueError("invalid_or_duplicate_filename")
                 fields = dict(fields)
-                if isinstance(fields.get("external_labels"), str):
-                    fields["external_labels"] = json.loads(str(fields["external_labels"]))
-                row = ExternalPortraitRow.model_validate(fields)
+                expected_size = fields.pop("bytes", None)
+                row = normalize_row(fields)
                 if (
                     len(
                         json.dumps(
@@ -329,6 +389,8 @@ class ExternalImports:
                 if name not in names:
                     raise ValueError("missing_image")
                 contents = read(name, MAX_UPLOAD_BYTES)
+                if expected_size is not None and str(expected_size) != str(len(contents)):
+                    raise ValueError("byte_count_mismatch")
                 if hashlib.sha256(contents).hexdigest() != row.sha256:
                     raise ValueError("sha256_mismatch")
                 dataset_key, subject_key = (
@@ -380,8 +442,12 @@ class ExternalImports:
                     raise ValueError("duplicate_image")
             except (BadZipFile, RuntimeError, NotImplementedError, OSError, zlib.error):
                 reason = "invalid_archive_entry"
-            except (ValidationError, json.JSONDecodeError, RecursionError):
-                reason = "invalid_manifest_row"
+            except ValidationError as error:
+                invalid = {item["loc"][0] for item in error.errors() if item["loc"]}
+                known = sorted(set(ExternalPortraitRow.model_fields).intersection(invalid))
+                reason = "invalid_" + known[0] if known else "unexpected_manifest_column"
+            except (json.JSONDecodeError, RecursionError):
+                reason = "invalid_external_labels"
             except DomainError:
                 reason = "invalid_image"
             except ValueError as error:
@@ -392,6 +458,9 @@ class ExternalImports:
                     "missing_image",
                     "file_too_large",
                     "sha256_mismatch",
+                    "invalid_external_labels",
+                    "byte_count_mismatch",
+                    "conflicting_licences",
                     "duplicate_source_conflict",
                     "study_photo_limit",
                     "jpeg_required",

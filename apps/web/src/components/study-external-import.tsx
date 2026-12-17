@@ -17,6 +17,7 @@ export function StudyExternalUpload({studyId, run, imported}: {
   const [reference, setReference] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [result, setResult] = useState<StudyExternalImportResult | null>(null);
+  const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const zip = pictures.length === 1 && pictures[0].name.toLowerCase().endsWith(".zip");
 
@@ -39,12 +40,31 @@ export function StudyExternalUpload({studyId, run, imported}: {
     setResult(null);
     const path = `${studiesPath}/${studyId}/external-imports`;
     void run(async () => {
-      const response = await fetch(`/api/v1${path}`, {
-        method: "POST", credentials: "same-origin", cache: "no-store", body,
-        headers: {"X-CSRF-Token": await csrfToken()},
-      });
-      if (!response.ok) throw requestError(path, response.status, await response.text());
-      const saved = studyExternalImportSchema.parse(await response.json());
+      setUploading(true);
+      let saved: StudyExternalImportResult;
+      try {
+        const response = await fetch(`/api/v1${path}`, {
+          method: "POST", credentials: "same-origin", cache: "no-store", body,
+          headers: {"X-CSRF-Token": await csrfToken()}, signal: AbortSignal.timeout(300000),
+        });
+        if (response.status === 413) throw new Error(t("The server rejected the upload size. Check the 200 MiB request limit and active Caddy configuration."));
+        if ([500, 502, 504].includes(response.status)) {
+          throw new Error(t("Import service error (HTTP {status}). Check proxy and API logs. Refresh counts before retrying.", {status: response.status}));
+        }
+        if (!response.ok) throw requestError(path, response.status, await response.text());
+        const parsed = studyExternalImportSchema.safeParse(await response.json());
+        if (!parsed.success) throw new Error(t("The server returned an invalid import receipt. Refresh study counts before retrying."));
+        saved = parsed.data;
+      } catch (cause) {
+        if (cause instanceof TypeError) throw new Error(t("Upload interrupted. Check the connection and the Caddy upload limit, then refresh study counts before retrying."));
+        if (cause instanceof DOMException && cause.name === "TimeoutError") {
+          throw new Error(t("The upload exceeded five minutes. Refresh study counts before retrying."));
+        }
+        if (cause instanceof SyntaxError) throw new Error(t("The server returned an invalid import receipt. Refresh study counts before retrying."));
+        throw cause;
+      } finally {
+        setUploading(false);
+      }
       setResult(saved);
       if (saved.imported) imported();
     });
@@ -80,9 +100,10 @@ export function StudyExternalUpload({studyId, run, imported}: {
         <input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} required />
         <span>{t("I verified the subjects are adults and the licence and consent cover this external research use and the supplied labels.")}</span>
       </label>
-      <button className="button-primary" disabled={!pictures.length || (!zip && !manifest) || !confirmed}>
+      <button className="button-primary" disabled={uploading || !pictures.length || (!zip && !manifest) || !confirmed}>
         {t("Import reviewed portraits")}
       </button>
+      {uploading && <p role="status">{t("Uploading and validating portraits…")}</p>}
       {error && <p role="alert">{t(error)}</p>}
       {result && <div>
         <p role="status">{t("{imported} imported · {existing} already present · {rejected} rejected", {
