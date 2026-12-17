@@ -48,7 +48,9 @@ test("four-step wizard: dataset, ratings, completion, restore, revision and dele
   await expect(photos.first()).toBeVisible();
   await expect.poll(() => photos.first().evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
   const privateUrl = await photos.first().getAttribute("src");
-  const photo = await page.request.get(privateUrl!);
+  // Retry a connection reset once on these read-only probes. HTTP errors still reach the assertions.
+  const getPhoto = () => page.request.get(privateUrl!, {maxRetries: 1});
+  const photo = await getPhoto();
   expect(photo.status()).toBe(200);
   expect(photo.headers()["content-type"]).toContain("image/jpeg");
   expect(photo.headers()["cache-control"]).toContain("no-store");
@@ -100,7 +102,7 @@ test("four-step wizard: dataset, ratings, completion, restore, revision and dele
   page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", {name: "Delete dataset", exact: true}).click();
   await expect(page.getByRole("radio", {name: /Browser synthetic set/})).toHaveCount(0);
-  expect((await page.request.get(privateUrl!)).status()).toBe(404);
+  expect((await getPhoto()).status()).toBe(404);
   await page.goto("/account");
   await expect(page.getByText("Balance: 0 Credits", {exact: true})).toBeVisible();
 });
