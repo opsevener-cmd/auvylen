@@ -1232,5 +1232,11 @@
   "External dataset portrait": "外部数据集肖像",
   "Reviewed external rights hashes, one per line": "已审核的外部使用权哈希，每行一项",
   "I verified that the recorded consent or external rights cover the AI scoring and its use in this research.": "我已核实，记录中的同意书或外部使用权涵盖 AI 评分及在本研究中使用评分。",
-  "External portraits imported": "已导入外部肖像"
+  "External portraits imported": "已导入外部肖像",
+  "Upload interrupted. Check the connection and the Caddy upload limit, then refresh study counts before retrying.": "上传中断。请检查网络连接和 Caddy 上传限制，刷新研究统计后再重试。",
+  "The upload exceeded five minutes. Refresh study counts before retrying.": "上传超过五分钟。请刷新研究统计后再重试。",
+  "The server rejected the upload size. Check the 200 MiB request limit and active Caddy configuration.": "服务器拒绝了上传大小。请检查 200 MiB 请求限制和当前 Caddy 配置。",
+  "The server returned an invalid import receipt. Refresh study counts before retrying.": "服务器返回了无效的导入回执。请刷新研究统计后再重试。",
+  "Import service error (HTTP {status}). Check proxy and API logs. Refresh counts before retrying.": "导入服务错误（HTTP {status}）。请检查代理和 API 日志，刷新统计后再重试。",
+  "Uploading and validating portraits…": "正在上传并验证肖像…"
 }

@@ -9,9 +9,10 @@ attribution, consent scope and annotation rights before import.
 
 ## Prepare the package
 
-Choose one ZIP with `manifest.csv` or `manifest.json` at its root, or select multiple
-JPG/JPEG files and a separate manifest. A separate manifest can also accompany a ZIP
-that has no manifest inside it. Match every manifest filename exactly, using ZIP
+Choose one ZIP with one root CSV or JSON file whose name contains `manifest`,
+or select multiple JPG/JPEG files and a separate manifest. A separate manifest
+can accompany a ZIP. If a manifest is also embedded, its bytes must match.
+Root README text and non-manifest JSON metadata do not count as portraits. Match every manifest filename exactly, using ZIP
 paths when needed. The limits are 100 portraits per batch, 200 MiB per request, 4 MiB
 per JPEG, and 224–4096 pixels per side with a 16 megapixel cap. The existing study
 storage capacity and retention apply.
@@ -28,6 +29,15 @@ a source URL without credentials, and the lowercase SHA-256 of the original JPEG
 Use `external_research_allowed` only for documented terms that cover the proposed use.
 Enter `external_labels` as a JSON object, with original source names and scale where
 available. Use `{}` if none were supplied. In CSV, quote the JSON value as a CSV cell.
+
+The v2 and flat v3 CSV layouts also accept `license` as an alias for `licence`.
+If both are populated they must agree. The importer checks optional `bytes` and
+the required SHA-256 against the original file. It accepts `external_labels_json`
+as an alias for `external_labels`. It retains photo_key, Ember scores and external
+crowd values under `manifest_columns` in source labels, never as primary ratings.
+The exact declaration `research_approved_asserted_by_owner; commercial_training_scope_not_verified`
+is retained there and maps to research-only permission under the existing Owner
+review. It grants no commercial rights.
 
 The panel reports imported, existing and rejected rows. Download the JSON mapping
 and verify the expected subject IDs each have one approved photo UUID. Re-uploading
@@ -64,6 +74,19 @@ existing research Compose stack, including the current Caddy configuration. On a
 staging or production server the existing reviewed real-collection settings must
 also be enabled to import real subjects. Keep the external upload enabled while
 using the external export controls.
+
+After upgrading, verify the **running** Caddy policy using a read-only request
+(replace HOST and STUDY_UUID). No cookie or portrait is needed.
+
+```sh
+curl -sS -D - -o /dev/null "https://HOST/api/v1/research/studies/STUDY_UUID/external-imports" | grep -i x-auvylen-upload-policy
+```
+
+Expect `external-200MiB` even though GET is not an import method. A stale proxy
+may still apply the 1 MB default. If missing, recreate the proxy with the same
+production Compose options and `up -d --no-deps --force-recreate proxy`.
+Check API and proxy logs around the attempt before retrying an interrupted upload.
+Do not share session cookies, private manifests or images.
 
 For Test1, capture the portrait and primary-rating counts before the import. If all
 47 rows pass, the expected result is 137 portraits and 895 primary ratings. The

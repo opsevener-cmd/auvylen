@@ -8,6 +8,7 @@ from io import BytesIO, StringIO
 from uuid import UUID, uuid4
 from zipfile import ZipFile
 
+import pytest
 from aevyra_api.commercial.models import now
 from aevyra_api.credits.models import User
 from aevyra_api.studies.exports import materialize
@@ -140,7 +141,51 @@ def seed_counts(credits, data, study):
             )
 
 
-def test_test1_acceptance_with_generated_portraits(credits, tmp_path):
+def csv_package(rows, nested):
+    output = BytesIO()
+    csv_file = StringIO()
+    records = []
+    with ZipFile(output, "w") as zipped:
+        for row, payload in rows:
+            # Two JPEG comment segments bring the ZIP above the proxy and spool thresholds.
+            comment = b"\xff\xfe" + (64002).to_bytes(2, "big") + b"x" * 64000
+            payload = payload[:2] + comment * 2 + payload[2:]
+            if nested and row["dataset"] == "Canada Set":
+                row["filename"] = "canada/" + row["filename"]
+            zipped.writestr(row["filename"], payload)
+            record = dict(row)
+            record["license"] = record["licence"]
+            record["photo_key"] = record["subject_id"]
+            record["bytes"] = len(payload)
+            record["sha256"] = hashlib.sha256(payload).hexdigest()
+            record["consent_scope_status"] = (
+                "research_approved_asserted_by_owner; commercial_training_scope_not_verified"
+            )
+            record["external_labels_json"] = json.dumps(record.pop("external_labels"))
+            record["ember_score_1to7"] = "4"
+            record["ember_score_1to5_converted"] = "3"
+            record["external_crowd_mean_1to7"] = "3.5"
+            record["external_crowd_n_raters"] = "50"
+            records.append(record)
+        headers = (
+            "filename,photo_key,dataset,subject_id,age,sex,source_url,licence,license,attribution,"
+            "consent_scope_status,sha256,bytes,ember_score_1to7,ember_score_1to5_converted,"
+            "external_crowd_mean_1to7,external_crowd_n_raters,external_labels_json"
+        )
+        writer = csv.DictWriter(csv_file, fieldnames=headers.split(","))
+        writer.writeheader()
+        writer.writerows(records)
+        name = "auvylen-external-import-47-manifest-v2.csv" if nested else "manifest.csv"
+        zipped.writestr(name, csv_file.getvalue())
+        if nested:
+            zipped.writestr("auvylen-external-import-47-2026-12-14.json", "{}")
+            zipped.writestr("README-import-v2.txt", "Synthetic fixtures")
+    assert len(output.getvalue()) > 6_000_000
+    return output.getvalue(), csv_file.getvalue()
+
+
+@pytest.mark.parametrize("layout", ["json", "v2", "v3"])
+def test_test1_acceptance_with_generated_portraits(credits, tmp_path, layout):
     data = setup(credits, tmp_path)
     data.settings.study_external_import_enabled = True
     data.settings.study_ai_import_enabled = True
@@ -150,7 +195,10 @@ def test_test1_acceptance_with_generated_portraits(credits, tmp_path):
     package_rows = [fixture_row("London Set", f"p{i:03}", 5 * (i - 90)) for i in range(91, 101)] + [
         fixture_row("Canada Set", f"c{i:03}", 5 * (i + 10)) for i in range(1, 38)
     ]
-    contents = archive(package_rows)
+    if layout == "json":
+        contents = archive(package_rows)
+    else:
+        contents, csv_text = csv_package(package_rows, layout == "v2")
     files = {"archive": ("fixtures.zip", contents, "application/zip")}
     assert upload(credits, endpoint, files, confirmed=False).status_code == 422
     register(credits.client, "outside-owner")
@@ -159,6 +207,8 @@ def test_test1_acceptance_with_generated_portraits(credits, tmp_path):
     first = upload(credits, endpoint, files)
     assert first.status_code == 200, first.text
     assert (first.json()["imported"], first.json()["rejected"]) == (47, 0), first.json()["rows"]
+    if layout == "v2":
+        files["manifest"] = ("manifest.csv", csv_text, "text/csv")
     replay = upload(credits, endpoint, files).json()
     assert (replay["imported"], replay["existing"], replay["rejected"]) == (0, 47, 0)
     mapped = {item["filename"]: item["photo_id"] for item in replay["rows"]}
@@ -225,6 +275,10 @@ def test_test1_acceptance_with_generated_portraits(credits, tmp_path):
     assert {entry["photo_id"] for entry in external} == set(mapped.values())
     external_labels = json.loads((root / "external-labels.json").read_text())
     assert {entry["source"] for entry in external_labels} == {"external_label"}
+    if layout != "json":
+        for entry in external_labels:
+            assert entry["labels"]["manifest_columns"]["ember_score_1to7"] == "4"
+            assert entry["labels"]["crowd_mean"] == 3.5
     annotations = list(csv.DictReader((root / "mixed-annotations.csv").read_text().splitlines()))
     assert sum(row["source"] == "human" for row in annotations) == 895
     ai = [row for row in annotations if row["source"] == "ai"]
@@ -262,7 +316,7 @@ def test_csv_files_report_row_rejections_and_export_external_only(credits, tmp_p
     ).json()
     assert (result["imported"], result["rejected"]) == (1, 2), result
     assert {row["reason"] for row in result["rows"] if row["status"] == "rejected"} == {
-        "invalid_manifest_row",
+        "invalid_age",
         "sha256_mismatch",
     }
     with credits.sessions() as session:
