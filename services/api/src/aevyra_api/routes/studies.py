@@ -1,8 +1,16 @@
 """Private consent collection API. All mutations retain Origin + CSRF enforcement."""
 
+from collections.abc import AsyncGenerator
+from typing import BinaryIO
 from urllib.parse import unquote
 from uuid import UUID
 
+from aevyra_contracts.external_study import (
+    MAX_EXTERNAL_BATCH,
+    MAX_EXTERNAL_REQUEST,
+    ExternalImportResult,
+    ExternalImportReview,
+)
 from aevyra_contracts.studies import (
     AssignmentView,
     ConsentPublish,
@@ -27,6 +35,8 @@ from fastapi import APIRouter, Depends, Request, Response
 from pydantic import ValidationError
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile
+from starlette.formparsers import MultiPartException, MultiPartParser
 
 from aevyra_api.accounts import COOKIE
 from aevyra_api.commercial.state import DomainError
@@ -36,6 +46,7 @@ from aevyra_api.routes.owner import Owner
 from aevyra_api.routes.preferences import upload_slots
 from aevyra_api.studies.ai_annotations import MAX_AI_IMPORT_BYTES, AIImports, require_ai_import
 from aevyra_api.studies.exports import Exports
+from aevyra_api.studies.external import ExternalImports, filename
 from aevyra_api.studies.models import ConsentVersion, Receipt, StudyAudit
 from aevyra_api.studies.service import Studies
 
@@ -56,6 +67,7 @@ def status(request: Request, user: CurrentUser) -> dict[str, bool | int]:
     return {
         "enabled": s.study_collection_enabled and s.research_mode,
         "ai_import_enabled": user.role == "owner" and s.study_ai_import_enabled,
+        "external_import_enabled": user.role == "owner" and s.study_external_import_enabled,
         "real_collection_enabled": s.study_real_collection_enabled,
         "owner": user.role == "owner",
         "consumer_scoring_enabled": False,
@@ -173,7 +185,88 @@ def photo_delete(
     return {"deleted": True, "cleanup_pending": data.drain(study_id) > 0}
 
 
-@router.get("/{study_id}/ai-annotations/photos", response_model=list[StudyAIPhoto])
+@router.post(
+    "/{study_id}/external-imports",
+    response_model=ExternalImportResult,
+    dependencies=[Depends(csrf)],
+)
+async def import_external(study_id: UUID, request: Request, user: Owner) -> ExternalImportResult:
+    importer = ExternalImports(service(request))
+    auth = (user.id, study_id, token(request))
+    await run_in_threadpool(importer.authorize, *auth)
+    await run_in_threadpool(rate, request, "study-external-import", 15, user.public_user_id)
+    if request.headers.get("content-type", "").split(";", 1)[0].lower() != "multipart/form-data":
+        raise DomainError("study_external_payload", 415)
+
+    async def bounded() -> AsyncGenerator[bytes, None]:
+        transferred = 0
+        async for chunk in request.stream():
+            transferred += len(chunk)
+            if transferred > MAX_EXTERNAL_REQUEST:
+                raise MultiPartException("external_size")
+            yield chunk
+
+    if not upload_slots.acquire(blocking=False):
+        raise DomainError("study_busy", 429)
+    try:
+        try:
+            form = await MultiPartParser(
+                request.headers,
+                bounded(),
+                max_files=MAX_EXTERNAL_BATCH + 1,
+                max_fields=1,
+                max_part_size=2048,
+            ).parse()
+        except MultiPartException as error:
+            if error.message == "external_size":
+                raise DomainError("study_external_size", 413) from None
+            raise DomainError("study_external_payload", 422) from None
+        try:
+            review_value = form.get("review")
+            if not isinstance(review_value, str):
+                raise DomainError("study_external_review", 422)
+            try:
+                review = ExternalImportReview.model_validate_json(review_value)
+            except ValidationError:
+                raise DomainError("study_external_review", 422) from None
+            manifest: tuple[str, BinaryIO] | None = None
+            archive: BinaryIO | None = None
+            pictures: dict[str, BinaryIO] = {}
+            for key, value in form.multi_items():
+                if key == "review":
+                    continue
+                if not isinstance(value, UploadFile):
+                    raise DomainError("study_external_payload", 422)
+                name = filename(value.filename)
+                if name is None:
+                    raise DomainError("study_external_payload", 422)
+                file = value.file
+                if key == "manifest" and manifest is None:
+                    manifest = (name, file)
+                elif key == "archive" and archive is None and name.lower().endswith(".zip"):
+                    archive = file
+                elif key == "photos" and name not in pictures:
+                    pictures[name] = file
+                else:
+                    raise DomainError("study_external_payload", 422)
+            if (archive is not None and pictures) or (
+                archive is None and (not pictures or not manifest)
+            ):
+                raise DomainError("study_external_payload", 422)
+            return await run_in_threadpool(
+                importer.save, *auth, review, pictures, archive, manifest
+            )
+        finally:
+            await form.close()
+    finally:
+        upload_slots.release()
+
+
+@router.get(
+    "/{study_id}/ai-annotations/photos",
+    response_model=list[StudyAIPhoto],
+    response_model_exclude_none=True,
+)
 def ai_inventory(study_id: UUID, request: Request, user: Owner) -> list[StudyAIPhoto]:
     rate(request, "study-ai-import", 30, user.public_user_id)
     return AIImports(service(request)).inventory(user.id, study_id, token(request))
@@ -333,6 +426,7 @@ def export(study_id: UUID, body: ExportCreate, request: Request, user: Owner) ->
         body.idempotency_key,
         include_adjusted=body.include_adjusted,
         include_ai=body.include_ai,
+        include_external=body.include_external,
     )
 
 

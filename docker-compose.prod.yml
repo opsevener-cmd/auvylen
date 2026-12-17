@@ -39,6 +39,7 @@ x-app-environment: &app-environment
   # Phase 7A study collection (docs/phase7a/rollout.md): off until explicitly enabled.
   STUDY_COLLECTION_ENABLED: ${STUDY_COLLECTION_ENABLED:-false}
   STUDY_AI_IMPORT_ENABLED: ${STUDY_AI_IMPORT_ENABLED:-false}
+  STUDY_EXTERNAL_IMPORT_ENABLED: ${STUDY_EXTERNAL_IMPORT_ENABLED:-false}
   STUDY_REAL_COLLECTION_ENABLED: ${STUDY_REAL_COLLECTION_ENABLED:-false}
   STUDY_COLLECTION_REVIEW_REFERENCE: ${STUDY_COLLECTION_REVIEW_REFERENCE:-}
   # Phase 6 aesthetic model: off until a validated checkpoint is installed and pinned.

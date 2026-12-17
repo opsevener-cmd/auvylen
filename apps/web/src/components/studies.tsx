@@ -4,6 +4,7 @@ import {useCallback, useEffect, useRef, useState} from "react";
 import {z} from "zod";
 import type {CollectionStudy, StudyAssignment, StudyExport, StudyMember, StudyPhoto, StudyExportRequest} from "@auvylen/contracts";
 import {useI18n} from "./i18n/provider";
+import {StudyExternalUpload} from "./study-external-import";
 import {StudyAIUpload} from "./study-ai-import";
 import {AccountError, accountRequest, csrfToken, requestError, sessionSchema} from "@/lib/account-api";
 import {loginHref} from "@/lib/safe-next";
@@ -14,7 +15,7 @@ import {studiesPath as base, studyErrors, studySchema, studyStatusSchema, studyP
 const ok = z.record(z.string(), z.unknown());
 const qualitySchema = z.array(z.object({member_id:z.string(),primary_ratings:z.number(),repeat_checks:z.number(),mean_absolute_repeat_difference:z.number().nullable(),automatic_exclusion:z.literal(false)}));
 const auditSchema = z.array(z.object({action:z.string(),actor_ref:z.string(),created_at:z.string(),details:z.record(z.string(),z.unknown())}));
-const auditLabels: Record<string,string> = {"study.consent_accepted":"Consent accepted","study.consent_published":"Consent version published","study.photo_submitted":"Portrait submitted","study.photo_deleted":"Portrait deleted","study.assignment":"Rating assignment created","study.rating_saved":"Rating saved","study.withdraw":"Participant withdrawal","study.governance":"Study governance action","study.member_review":"Participant verification reviewed","study.photo_review":"Portrait reviewed","study.sealed":"Holdout sealed","study.seal_invalidated":"Holdout seal invalidated"};
+const auditLabels: Record<string,string> = {"study.external_import":"External portraits imported","study.consent_accepted":"Consent accepted","study.consent_published":"Consent version published","study.photo_submitted":"Portrait submitted","study.photo_deleted":"Portrait deleted","study.assignment":"Rating assignment created","study.rating_saved":"Rating saved","study.withdraw":"Participant withdrawal","study.governance":"Study governance action","study.member_review":"Participant verification reviewed","study.photo_review":"Portrait reviewed","study.sealed":"Holdout sealed","study.seal_invalidated":"Holdout seal invalidated"};
 const statusLabels: Record<string,string> = {DRAFT:"Draft",OPEN:"Collecting",PAUSED:"Paused",CLOSED:"Closed",SEALED:"Sealed",PENDING:"Awaiting review",APPROVED:"Portrait approved",REJECTED:"Portrait rejected"};
 const poseLabels: Record<string,string> = {frontal:"Front-facing",left:"Left-facing",right:"Right-facing",other:"Other pose"};
 const lightingLabels: Record<string,string> = {diffuse:"Diffuse lighting",side:"Side lighting",low:"Low light",other:"Other lighting"};
@@ -157,7 +158,7 @@ function Rater({study, failed, saved}: {study: CollectionStudy; failed: (e: unkn
 
 function PortraitReviewCard({study, p, run, failed, notify}: {study: CollectionStudy; p: StudyPhoto; run: (action: () => Promise<unknown>) => Promise<void>; failed: (e: Error) => void; notify: (message: string) => void}) {
   const {t} = useI18n();
-  return <article className="study-photo-card">{p.review === "REJECTED" ? <p className="text-sm">{t("Rejected portrait access was removed. Submit a new authorized portrait; physical deletion is retried if needed.")}</p> : <StudyImage endpoint={`${base}/${study.id}/photos/${p.id}/content`} failed={failed} />}<p className="mt-3 text-sm">{t(statusLabels[p.review] ?? p.review)} · {t(poseLabels[p.pose] ?? p.pose)} · {t(lightingLabels[p.lighting] ?? p.lighting)} · {t("{count} independent ratings",{count:p.rating_count})}</p><div className="mt-3 flex flex-wrap gap-2">{study.can_manage && p.review !== "REJECTED" && [true,false].map(approved=><button key={String(approved)} className="button-secondary" onClick={()=>void run(()=>accountRequest(`${base}/${study.id}/photos/${p.id}/review`,ok,{...command(),approved,reason:approved?"Adult consent, rights and image requirements reviewed":"Submission requires correction or removal"}))}>{approved?t("Approve portrait"):t("Reject portrait")}</button>)}<button className="button-secondary" onClick={()=>{if(confirm(t("Delete this portrait and its ratings? Existing exports will be revoked."))) void run(async()=>{const result=await accountRequest(`${base}/${study.id}/photos/${p.id}/delete`,ok,command());notify(result.cleanup_pending ? "Access revoked. Physical cleanup is queued for the worker." : "Portrait and associated ratings removed; exports revoked.");});}}>{t("Delete portrait")}</button></div></article>;
+  return <article className="study-photo-card">{p.source_type === "external_dataset" && <p className="text-sm">{t("External dataset portrait")}</p>}{p.review === "REJECTED" ? <p className="text-sm">{t("Rejected portrait access was removed. Submit a new authorized portrait; physical deletion is retried if needed.")}</p> : <StudyImage endpoint={`${base}/${study.id}/photos/${p.id}/content`} failed={failed} />}<p className="mt-3 text-sm">{t(statusLabels[p.review] ?? p.review)} · {t(poseLabels[p.pose] ?? p.pose)} · {t(lightingLabels[p.lighting] ?? p.lighting)} · {t("{count} independent ratings",{count:p.rating_count})}</p><div className="mt-3 flex flex-wrap gap-2">{study.can_manage && p.review !== "REJECTED" && (p.source_type === "external_dataset" ? [false] : [true,false]).map(approved=><button key={String(approved)} className="button-secondary" onClick={()=>void run(()=>accountRequest(`${base}/${study.id}/photos/${p.id}/review`,ok,{...command(),approved,reason:approved?"Adult consent, rights and image requirements reviewed":"Submission requires correction or removal"}))}>{approved?t("Approve portrait"):t("Reject portrait")}</button>)}<button className="button-secondary" onClick={()=>{if(confirm(t("Delete this portrait and its ratings? Existing exports will be revoked."))) void run(async()=>{const result=await accountRequest(`${base}/${study.id}/photos/${p.id}/delete`,ok,command());notify(result.cleanup_pending ? "Access revoked. Physical cleanup is queued for the worker." : "Portrait and associated ratings removed; exports revoked.");});}}>{t("Delete portrait")}</button></div></article>;
 }
 
 export function StudyWorkspace() {
@@ -186,6 +187,7 @@ export function StudyWorkspace() {
   const [progress, setProgress] = useState<UploadProgress | null>(null);
   const [includeAdjusted,setIncludeAdjusted] = useState(false);
   const [includeAI, setIncludeAI] = useState(false);
+  const [includeExternal, setIncludeExternal] = useState(false);
   const [exported, setExported] = useState<StudyExport | null>(null);
   const [quality, setQuality] = useState<z.infer<typeof qualitySchema> | null>(null);
   const [audit, setAudit] = useState<z.infer<typeof auditSchema> | null>(null);
@@ -238,7 +240,7 @@ export function StudyWorkspace() {
     else window.location.reload();
   }
   function selected(value: CollectionStudy) {
-    selectedId.current = value.id; displayedConsent.current=value.consent?.id ?? null; setIncludeAdjusted(false); setIncludeAI(false);
+    selectedId.current = value.id; displayedConsent.current=value.consent?.id ?? null; setIncludeAdjusted(false); setIncludeAI(false); setIncludeExternal(false);
     setStudy(value); setError(""); setNotice(""); setExported(null); setQuality(null); setAudit(null); setConfirmations([false,false,false,false]); setFiles([]); setProgress(null); key.current = "";
     setRole("contributor");
     const url = new URL(window.location.href); url.searchParams.set("study", value.id); window.history.replaceState(window.history.state, "", url);
@@ -351,6 +353,10 @@ export function StudyWorkspace() {
         {status.enabled && (study.can_manage || study.photos.length > 0) && <section className="study-panel"><h3>{t("Private portrait review")}</h3><p className="mt-3 text-sm">{t("Approval requires verified adult consent and source rights; do not infer age from appearance. Reject or remove unsuitable submissions without assigning an aesthetic score.")}</p><div className="study-photo-grid mt-5">{study.photos.slice(0,limit).map(p=><PortraitReviewCard key={p.id} study={study} p={p} run={run} failed={failed} notify={setNotice}/>)}</div>{study.photos.length>limit&&<button className="button-secondary mt-5" onClick={()=>setLimit(v=>v+12)}>{t("Show more portraits")}</button>}</section>}
         {status.enabled && study.can_manage && <section className="study-panel"><h3>{t("Participant verification and quality review")}</h3><p className="mt-3 text-sm">{t("Participants present their receipt code. Verify adulthood, consent, independence and portrait ownership using the approved process. Enter an opaque proof reference, never a name, email or identity document. Reuse the same reference for the same person across studies. Unusual ratings are not automatic grounds for exclusion.")}</p>{study.members.map(m=><MemberApproval key={m.id} study={study} member={m} run={run}/>)}<div className="mt-5 flex flex-wrap gap-3"><button className="button-secondary" onClick={()=>void run(async()=>setQuality(await accountRequest(`${base}/${study.id}/quality`,qualitySchema)))}>{t("Review repeat-check quality")}</button><button className="button-secondary" onClick={()=>void run(async()=>setAudit(await accountRequest(`${base}/${study.id}/audit`,auditSchema)))}>{t("Review study audit")}</button>{study.partition==="holdout"&&<button className="button-secondary" onClick={()=>void action("seal")}>{t("Seal closed holdout")}</button>}</div>{quality&&<div className="mt-5 overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th>{t("Receipt code")}</th><th>{t("Primary ratings")}</th><th>{t("Repeat checks")}</th><th>{t("Mean repeat difference")}</th></tr></thead><tbody>{quality.map(row=><tr key={row.member_id}><td className="max-w-32 break-all">{row.member_id}</td><td>{row.primary_ratings}</td><td>{row.repeat_checks}</td><td>{row.mean_absolute_repeat_difference===null?t("Not enough repeat checks"):row.mean_absolute_repeat_difference.toFixed(2)}</td></tr>)}</tbody></table><p className="mt-3">{t("Quality signals require manual review. They do not automatically exclude unusual preferences.")}</p></div>}{audit&&<div className="mt-5 overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th>{t("Time")}</th><th>{t("Study action")}</th><th>{t("Pseudonymous actor")}</th></tr></thead><tbody>{audit.map((row,index)=><tr key={index}><td>{new Date(row.created_at).toLocaleString(locale)}</td><td>{t(auditLabels[row.action]??row.action)}</td><td><code>{row.actor_ref.slice(0,12)}</code></td></tr>)}</tbody></table></div>}</section>}
         {study.seal_sha256&&<div className="study-panel"><h3>{t("Frozen holdout commitment")}</h3><p className="mt-3 font-mono break-all text-xs">{study.seal_sha256}</p><p className="mt-3 text-sm">{t("No holdout labels or portraits are available to development exports. Withdrawal invalidates this seal; it cannot silently define a replacement test set.")}</p></div>}
+        {status.enabled && status.external_import_enabled && study.can_administer
+          && study.partition === "development" && study.status !== "DRAFT" &&
+          <StudyExternalUpload key={`external:${study.id}`} studyId={study.id} run={run}
+            imported={() => setExported(null)} />}
         {status.enabled && status.ai_import_enabled && study.can_administer
           && study.partition === "development" && study.status !== "DRAFT"
           && (study.fixture_only || status.real_collection_enabled) &&
@@ -368,9 +374,13 @@ export function StudyWorkspace() {
               <input type="checkbox" checked={includeAI} onChange={e => setIncludeAI(e.target.checked)} />
               <span>{t("Include a research CSV with human and AI scores labelled by source.")}</span>
             </label>}
+            {status.external_import_enabled && <label className="mt-4 flex gap-3">
+              <input type="checkbox" checked={includeExternal} onChange={e => setIncludeExternal(e.target.checked)} />
+              <span>{t("Include external research portraits and source labels.")}</span>
+            </label>}
             <p className="text-sm mt-3">{t("Browser archives contain labels and consent metadata only. The private operator CLI materializes hash-verified portraits after checking live revocation.")}</p>
             <button className="button-primary mt-5" disabled={study.status !== "CLOSED"} onClick={() => {
-              const body: StudyExportRequest = {...command(), include_adjusted: includeAdjusted, include_ai: includeAI};
+              const body: StudyExportRequest = {...command(), include_adjusted: includeAdjusted, include_ai: includeAI, include_external: includeExternal};
               void run(async () => setExported(await accountRequest(`${base}/${study.id}/exports`, studyExportSchema, body)));
             }}>{t("Create private development export")}</button>
             {exported && <div className="mt-4">

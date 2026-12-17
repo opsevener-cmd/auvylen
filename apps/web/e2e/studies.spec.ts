@@ -1,4 +1,5 @@
 import {test, expect, type APIRequestContext} from "@playwright/test";
+import {createHash} from "node:crypto";
 import {execFileSync} from "node:child_process";
 import path from "node:path";
 
@@ -95,6 +96,29 @@ test("real browser/API study workflow: consent, verification, upload, independen
   await aiPanel.getByRole("checkbox").check();
   await aiPanel.getByRole("button", {name: "Import AI scores", exact: true}).click();
   await expect(aiPanel.getByRole("status")).toHaveText("1 scores accepted · 1 new scores saved");
+  const externalPanel = page.getByRole("region", {name: "Import external dataset portraits"});
+  const jpg = Buffer.from(execFileSync("uv", ["run", "python", "-c",
+    "from PIL import Image; import sys; Image.new('RGB',(224,224),(25,80,120)).save(sys.stdout.buffer,'JPEG')",
+  ], {cwd:path.resolve(__dirname,"../../..")}));
+  await externalPanel.getByLabel("ZIP or JPG portraits").setInputFiles({
+    name: "generated-external.jpg", mimeType: "image/jpeg", buffer: jpg,
+  });
+  await externalPanel.getByLabel("Manifest CSV or JSON").setInputFiles({
+    name: "manifest.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify([{
+      filename: "generated-external.jpg", dataset: "Fixture Dataset", subject_id: "example",
+      age: 26, sex: "unspecified", source_url: "https://example.invalid/",
+      licence: "generated fixture terms", attribution: "generated colour fixture",
+      consent_scope_status: "external_research_allowed",
+      sha256: createHash("sha256").update(jpg).digest("hex"), external_labels: {crowd_mean: 3},
+    }])),
+  });
+  await externalPanel.getByLabel("Private rights review reference").fill("generated-fixture-review");
+  await externalPanel.getByRole("checkbox").check();
+  await externalPanel.getByRole("button", {name: "Import reviewed portraits"}).click();
+  await expect(externalPanel.getByRole("status")).toHaveText("1 imported · 0 already present · 0 rejected");
+  const mapping = page.waitForEvent("download");
+  await externalPanel.getByRole("button", {name: "Download filename to photo ID mapping"}).click();
+  expect((await mapping).suggestedFilename()).toMatch(/^external-portrait-map-/);
   for(let i=0;i<3;i++) {
     const context=await browser.newContext({baseURL:origin});
     await login(context.request,`study-fixture-rater-${i}`);
@@ -114,6 +138,7 @@ test("real browser/API study workflow: consent, verification, upload, independen
   await page.getByRole("button",{name:"Refresh study status",exact:true}).click();
   await page.getByRole("button",{name:"Close collection",exact:true}).click();
   await page.getByLabel("Include a research CSV with human and AI scores labelled by source.").check();
+  await page.getByLabel("Include external research portraits and source labels.").check();
   await page.getByRole("button",{name:"Create private development export",exact:true}).click();
   await expect(page.getByRole("button",{name:"Download verified private archive",exact:true})).toBeVisible();
   const archive=page.waitForEvent("download");await page.getByRole("button",{name:"Download verified private archive",exact:true}).click();

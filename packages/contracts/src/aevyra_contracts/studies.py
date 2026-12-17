@@ -98,6 +98,7 @@ class StudyCommand(Strict):
 class ExportCreate(StudyCommand):
     include_adjusted: bool = Field(default=False, strict=True)
     include_ai: bool = Field(default=False, strict=True)
+    include_external: bool = Field(default=False, strict=True)
 
 
 StudyProvenance = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_./:@-]{0,79}$")]
@@ -114,7 +115,10 @@ class StudyAIAnnotation(Strict):
 
 class StudyAIImport(StudyCommand):
     annotations: list[StudyAIAnnotation] = Field(min_length=1, max_length=250)
-    reviewed_consent_sha256: list[ConsentDigest] = Field(min_length=1, max_length=250)
+    reviewed_consent_sha256: list[ConsentDigest] = Field(default_factory=list, max_length=250)
+    reviewed_external_rights_sha256: list[ConsentDigest] = Field(
+        default_factory=list, max_length=250
+    )
     review_reference: StudyProvenance
     rights_confirmed: Literal[True]
 
@@ -126,7 +130,10 @@ class StudyAIImportView(Strict):
 
 class StudyAIPhoto(Strict):
     photo_id: UUID
-    consent_sha256: ConsentDigest
+    consent_sha256: ConsentDigest | None = None
+    external_rights_sha256: ConsentDigest | None = None
+    dataset: str | None = None
+    subject_id: str | None = None
 
 
 class ConsentView(Strict):
@@ -143,6 +150,7 @@ class ConsentView(Strict):
 
 class PhotoView(Strict):
     id: UUID
+    source_type: Literal["participant", "external_dataset"] = "participant"
     review: str
     pose: str
     lighting: str

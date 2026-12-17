@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from aevyra_api.commercial.models import now
 from aevyra_api.commercial.state import DomainError
 from aevyra_api.entitlements import require_owner
+from aevyra_api.studies.external import eligible_external
 from aevyra_api.studies.models import AIAnnotation, ConsentVersion, Member, Photo, Receipt, Study
 from aevyra_api.studies.service import Studies
 
@@ -38,7 +39,7 @@ class AIImports:
 
     def _photos(
         self, session: Session, study: Study, photo_ids: set[UUID] | None = None
-    ) -> dict[UUID, str]:
+    ) -> dict[UUID, StudyAIPhoto]:
         accepted = (
             select(Receipt.id)
             .where(Receipt.member_id == Member.id, Receipt.consent_id == Photo.consent_id)
@@ -62,7 +63,19 @@ class AIImports:
         )
         if photo_ids is not None:
             statement = statement.where(Photo.id.in_(photo_ids))
-        return {photo_id: digest for photo_id, digest in session.execute(statement)}
+        photos = {
+            photo_id: StudyAIPhoto(photo_id=photo_id, consent_sha256=digest)
+            for photo_id, digest in session.execute(statement)
+        }
+        for photo, source in eligible_external(session, study.id):
+            if photo_ids is None or photo.id in photo_ids:
+                photos[photo.id] = StudyAIPhoto(
+                    photo_id=photo.id,
+                    external_rights_sha256=source.rights_sha256,
+                    dataset=source.dataset,
+                    subject_id=source.subject_id,
+                )
+        return photos
 
     def inventory(self, user_id: UUID, study_id: UUID, token: str) -> list[StudyAIPhoto]:
         require_ai_import(self.data)
@@ -71,10 +84,7 @@ class AIImports:
             require_owner(user)
             self.data.fresh(session, user, token)
             study = self._study(session, study_id)
-            return [
-                StudyAIPhoto(photo_id=photo_id, consent_sha256=digest)
-                for photo_id, digest in self._photos(session, study).items()
-            ]
+            return list(self._photos(session, study).values())
 
     def save(
         self, user_id: UUID, study_id: UUID, token: str, body: StudyAIImport
@@ -94,8 +104,17 @@ class AIImports:
             photos = self._photos(session, study, photo_ids)
             if photos.keys() != photo_ids:
                 raise DomainError("study_ai_photo_unavailable", 409)
-            if set(photos.values()) - set(body.reviewed_consent_sha256):
-                raise DomainError("study_ai_consent_required", 409)
+            for photo in photos.values():
+                if (
+                    photo.consent_sha256
+                    and photo.consent_sha256 not in body.reviewed_consent_sha256
+                ):
+                    raise DomainError("study_ai_consent_required", 409)
+                if (
+                    photo.external_rights_sha256
+                    and photo.external_rights_sha256 not in body.reviewed_external_rights_sha256
+                ):
+                    raise DomainError("study_ai_external_rights_required", 409)
 
             stored = {
                 (row.photo_id, row.rater_id): row
@@ -118,12 +137,15 @@ class AIImports:
                 pending.append(AIAnnotation(**fields))
             result = StudyAIImportView(accepted=len(body.annotations), added=len(pending))
             # Replays return the same batch receipt while all targeted photos remain eligible.
+            audit_body = body.model_dump(mode="json")
+            if not body.reviewed_external_rights_sha256:
+                audit_body.pop("reviewed_external_rights_sha256")
             previous = self.data.recorded(
                 session,
                 user,
                 body.idempotency_key,
                 "study.ai_import",
-                {"study": str(study.id), **body.model_dump(mode="json")},
+                {"study": str(study.id), **audit_body},
                 {
                     "study": str(study.id),
                     "review_reference": body.review_reference,

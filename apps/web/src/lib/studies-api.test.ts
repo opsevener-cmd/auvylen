@@ -15,6 +15,10 @@ describe("private study contracts and proxy boundary",()=>{
     expect(allowedApiPath(`${aiImport}/photos`)).toBe(true);
     expect(allowedApiPath(`${aiImport}/photos/${id}`)).toBe(false);
     expect(requestBodyLimit(aiImport)).toBe(1024*1024);
+    const external = `v1/research/studies/${id}/external-imports`;
+    expect(allowedApiPath(external)).toBe(true);
+    expect(allowedApiPath(`${external}/extra`)).toBe(false);
+    expect(requestBodyLimit(external)).toBe(200 * 1024 * 1024);
   });
   it("localizes safe failures without rendering arbitrary server text",()=>{
     for(const [code,message] of Object.entries(studyErrors)){

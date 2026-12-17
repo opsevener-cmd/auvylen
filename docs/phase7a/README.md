@@ -3,7 +3,8 @@
 This is a collection workflow, **not a new scoring model or a consumer release**.
 
 For Owner uploads of AI scores and development exports with labelled human and AI rows,
-see [AI score upload and VPS update](ai-score-upload.md).
+see [AI score upload and VPS update](ai-score-upload.md). For externally sourced
+research portraits, see [External portrait import](external-portrait-import.md).
 
 **2026-12-01 update:** ratings now use the aesthetic model's **1–5** scale, and exports add
 `labels.csv` (vote counts) plus an operator-written `plan.json` for `aesthetic_train`.

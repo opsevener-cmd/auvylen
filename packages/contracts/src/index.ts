@@ -148,15 +148,17 @@ export interface TrainingReadiness {
 /** Phase 7A consented collection: no consumer model output and no holdout exports. */
 export interface StudyConsent {id: string; version: number; sha256: string; text_en: string; text_zh: string; contact_en: string; contact_zh: string; rights_reference: string; created_at: string}
 export interface StudyMember {id: string; role: string; approved: boolean; active: boolean; verification_reference: string | null}
-export interface StudyPhoto {id: string; review: string; pose: string; lighting: string; rating_count: number; created_at: string}
+export interface StudyPhoto {source_type?: "participant" | "external_dataset"; id: string; review: string; pose: string; lighting: string; rating_count: number; created_at: string}
 export interface CollectionStudy {id: string; title: string; partition: "development" | "holdout"; status: string; fixture_only: boolean; retention_days: number; can_manage: boolean; can_administer: boolean; consent: StudyConsent | null; memberships: StudyMember[]; members: StudyMember[]; photos: StudyPhoto[]; seal_sha256: string | null; revision: number; photo_count: number; rating_count: number}
 export interface StudyAssignment {id: string; expires_at: string; not_before: string}
 export interface StudyExport {id: string; status: string; sha256: string; images: number; subjects: number; expires_at: string}
 
-export interface StudyExportRequest {idempotency_key: string; include_adjusted?: boolean; include_ai?: boolean}
+export interface StudyExportRequest {idempotency_key: string; include_adjusted?: boolean; include_ai?: boolean; include_external?: boolean}
 export interface StudyAIAnnotation {photo_id: string; rater_id: string; model_version: string; protocol_version: string; score: number}
-export interface StudyAIImport {idempotency_key: string; annotations: StudyAIAnnotation[]; reviewed_consent_sha256: string[]; review_reference: string; rights_confirmed: true}
+export interface StudyAIImport {idempotency_key: string; annotations: StudyAIAnnotation[]; reviewed_consent_sha256: string[]; reviewed_external_rights_sha256?: string[]; review_reference: string; rights_confirmed: true}
 export interface StudyAIImportResult {accepted: number; added: number}
+export interface StudyExternalImportRow {filename: string; status: "imported" | "existing" | "rejected"; photo_id: string | null; reason: string | null}
+export interface StudyExternalImportResult {batch_id: string; imported: number; existing: number; rejected: number; rows: StudyExternalImportRow[]}
 
 /** Photo check: photo technique plus constructive appearance feedback (owner decision 2026-11-25). */
 export type PhotoCheckAvailability = "ready" | "disabled" | "not_configured" | "paid_tier_unconfirmed" | "paused";

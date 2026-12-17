@@ -14,6 +14,7 @@ dependencies = [
   "auvylen-contracts",
   "auvylen-inference",
   "pillow>=12,<13",
+  "python-multipart>=0.0.26,<1",
 ]
 
 [tool.uv.sources]

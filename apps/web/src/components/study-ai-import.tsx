@@ -27,6 +27,7 @@ export function StudyAIUpload({studyId, run, download, imported}: {
   const {t} = useI18n();
   const [file, setFile] = useState<File | null>(null);
   const [hashes, setHashes] = useState("");
+  const [externalHashes, setExternalHashes] = useState("");
   const [reference, setReference] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [result, setResult] = useState<StudyAIImportResult | null>(null);
@@ -38,8 +39,12 @@ export function StudyAIUpload({studyId, run, download, imported}: {
     if (!file || !confirmed) return;
     setError("");
     setResult(null);
-    const consentHashes = [...new Set(hashes.trim().split(/\s+/))];
-    if (!consentHashes.every(hash => studyConsentDigest.test(hash)) || consentHashes.length > 250
+    const splitHashes = (value: string) => [...new Set(value.trim().split(/\s+/).filter(Boolean))];
+    const consentHashes = splitHashes(hashes);
+    const rightsHashes = splitHashes(externalHashes);
+    if (![...consentHashes, ...rightsHashes].every(hash => studyConsentDigest.test(hash))
+        || (!consentHashes.length && !rightsHashes.length)
+        || consentHashes.length > 250 || rightsHashes.length > 250
         || !studyAIReference.test(reference.trim())) {
       setError("Enter reviewed consent hashes and an opaque review reference.");
       return;
@@ -65,6 +70,7 @@ export function StudyAIUpload({studyId, run, download, imported}: {
       idempotency_key: crypto.randomUUID(),
       annotations: annotations.data,
       reviewed_consent_sha256: consentHashes,
+      reviewed_external_rights_sha256: rightsHashes,
       review_reference: reference.trim(),
       rights_confirmed: true,
     };
@@ -91,14 +97,17 @@ export function StudyAIUpload({studyId, run, download, imported}: {
           onChange={e => {setFile(e.target.files?.[0] ?? null); setResult(null); setError("");}} />
       </label>
       <label>{t("Reviewed consent hashes, one per line")}
-        <textarea value={hashes} onChange={e => setHashes(e.target.value)} required maxLength={16500} />
+        <textarea value={hashes} onChange={e => setHashes(e.target.value)} maxLength={16500} />
+      </label>
+      <label>{t("Reviewed external rights hashes, one per line")}
+        <textarea value={externalHashes} onChange={e => setExternalHashes(e.target.value)} maxLength={16500} />
       </label>
       <label>{t("Private rights review reference")}
         <input value={reference} onChange={e => setReference(e.target.value)} required maxLength={80} />
       </label>
       <label className="flex gap-3">
         <input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} required />
-        <span>{t("I verified that the recorded consent and applicable rights cover the AI scoring and its use alongside the existing human ratings.")}</span>
+        <span>{t("I verified that the recorded consent or external rights cover the AI scoring and its use in this research.")}</span>
       </label>
       <button className="button-primary" disabled={!file || !confirmed}>{t("Import AI scores")}</button>
       {error && <p role="alert">{t(error)}</p>}
