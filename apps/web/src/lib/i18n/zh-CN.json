@@ -1233,10 +1233,16 @@
   "Reviewed external rights hashes, one per line": "已审核的外部使用权哈希，每行一项",
   "I verified that the recorded consent or external rights cover the AI scoring and its use in this research.": "我已核实，记录中的同意书或外部使用权涵盖 AI 评分及在本研究中使用评分。",
   "External portraits imported": "已导入外部肖像",
-  "Upload interrupted. Check the connection and the Caddy upload limit, then refresh study counts before retrying.": "上传中断。请检查网络连接和 Caddy 上传限制，刷新研究统计后再重试。",
   "The upload exceeded five minutes. Refresh study counts before retrying.": "上传超过五分钟。请刷新研究统计后再重试。",
-  "The server rejected the upload size. Check the 200 MiB request limit and active Caddy configuration.": "服务器拒绝了上传大小。请检查 200 MiB 请求限制和当前 Caddy 配置。",
   "The server returned an invalid import receipt. Refresh study counts before retrying.": "服务器返回了无效的导入回执。请刷新研究统计后再重试。",
-  "Import service error (HTTP {status}). Check proxy and API logs. Refresh counts before retrying.": "导入服务错误（HTTP {status}）。请检查代理和 API 日志，刷新统计后再重试。",
-  "Uploading and validating portraits…": "正在上传并验证肖像…"
+  "Uploading and validating portraits…": "正在上传并验证肖像…",
+  "This browser could not read a selected file. Save the files on this device, select them again and retry.": "浏览器无法读取所选文件。请先将文件保存到本设备，重新选择后再试。",
+  "The selected file is not a ZIP archive.": "所选文件不是 ZIP 压缩包。",
+  "The connection closed before the server answered (no HTTP status). The server checks passed just before the upload, so this was a network or proxy interruption, not a manifest problem. Refresh study counts before retrying.": "服务器回应前连接已关闭（没有 HTTP 状态）。上传前的服务器检查已通过，因此这是网络或代理中断，而不是清单问题。请刷新研究统计后再重试。",
+  "The server answered HTTP {status}, but the response was cut off. Refresh study counts before retrying.": "服务器返回了 HTTP {status}，但响应被截断。请刷新研究统计后再重试。",
+  "The proxy rejected the upload size. Check the 200 MiB request limit and the running Caddy configuration.": "代理拒绝了上传大小。请检查 200 MiB 请求限制和正在运行的 Caddy 配置。",
+  "API request ID {request}": "API 请求 ID {request}",
+  "answered by the proxy, not the API": "由代理而非 API 返回",
+  "{message} (HTTP {status}, {source})": "{message}（HTTP {status}，{source}）",
+  "The upload stopped before the server received the whole batch. Nothing was imported. Refresh study counts before retrying.": "服务器收到完整批次前上传已停止，没有导入任何内容。请刷新研究统计后再重试。"
 }

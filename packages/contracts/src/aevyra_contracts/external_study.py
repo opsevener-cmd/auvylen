@@ -52,3 +52,11 @@ class ExternalImportResult(Strict):
     existing: int
     rejected: int
     rows: list[ExternalImportRowResult]
+
+
+class ExternalImportPreflight(Strict):
+    """Server checks passed for an external import; sent before the large upload."""
+
+    ready: Literal[True]
+    max_request_bytes: int
+    max_files: int

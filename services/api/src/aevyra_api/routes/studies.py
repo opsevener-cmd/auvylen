@@ -1,6 +1,7 @@
 """Private consent collection API. All mutations retain Origin + CSRF enforcement."""
 
-from collections.abc import AsyncGenerator
+import logging
+import re
 from typing import BinaryIO
 from urllib.parse import unquote
 from uuid import UUID
@@ -8,6 +9,7 @@ from uuid import UUID
 from aevyra_contracts.external_study import (
     MAX_EXTERNAL_BATCH,
     MAX_EXTERNAL_REQUEST,
+    ExternalImportPreflight,
     ExternalImportResult,
     ExternalImportReview,
 )
@@ -37,20 +39,30 @@ from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
+from starlette.requests import ClientDisconnect
 
 from aevyra_api.accounts import COOKIE
 from aevyra_api.commercial.state import DomainError
+from aevyra_api.credits.models import User
 from aevyra_api.preferences.images import MAX_UPLOAD_BYTES, decode_image_bytes
-from aevyra_api.routes.accounts import CurrentUser, config, csrf, rate, sessions
-from aevyra_api.routes.owner import Owner
+from aevyra_api.routes.accounts import CurrentUser, config, csrf, current_user, rate, sessions
+from aevyra_api.routes.owner import Owner, owner_user
 from aevyra_api.routes.preferences import upload_slots
 from aevyra_api.studies.ai_annotations import MAX_AI_IMPORT_BYTES, AIImports, require_ai_import
 from aevyra_api.studies.exports import Exports
 from aevyra_api.studies.external import ExternalImports, filename
 from aevyra_api.studies.models import ConsentVersion, Receipt, StudyAudit
 from aevyra_api.studies.service import Studies
+from aevyra_api.upload_body import BodyTooLarge, UploadBody
 
 router = APIRouter(prefix="/api/v1/research/studies", tags=["consented research studies"])
+import_log = logging.getLogger("aevyra.studies.external_import")
+# A refused external import is drained up to this size/time so the status reaches the
+# browser; larger or slower bodies are cut off as before (Caddy caps the route at 210 MB).
+EARLY_DRAIN_BYTES = 32 * 1024**2
+EARLY_DRAIN_SECONDS = 60.0
+# DomainError details are fixed server constants; this also excludes anything with data.
+SAFE_DETAIL = re.compile(r"[A-Za-z][A-Za-z _]{0,63}")
 
 
 def service(request: Request) -> Studies:
@@ -185,42 +197,94 @@ def photo_delete(
     return {"deleted": True, "cleanup_pending": data.drain(study_id) > 0}
 
 
+def admit_external(request: Request, study_id: UUID) -> User:
+    """Every check the import needs before its body is read (same order as the dependencies)."""
+    csrf(request)
+    user = owner_user(request, current_user(request))
+    ExternalImports(service(request)).authorize(user.id, study_id, token(request))
+    rate(request, "study-external-import", 15, user.public_user_id)
+    return user
+
+
 @router.post(
-    "/{study_id}/external-imports",
-    response_model=ExternalImportResult,
+    "/{study_id}/external-imports/preflight",
+    response_model=ExternalImportPreflight,
     dependencies=[Depends(csrf)],
 )
-async def import_external(study_id: UUID, request: Request, user: Owner) -> ExternalImportResult:
-    importer = ExternalImports(service(request))
-    auth = (user.id, study_id, token(request))
-    await run_in_threadpool(importer.authorize, *auth)
-    await run_in_threadpool(rate, request, "study-external-import", 15, user.public_user_id)
-    if request.headers.get("content-type", "").split(";", 1)[0].lower() != "multipart/form-data":
-        raise DomainError("study_external_payload", 415)
+def external_import_preflight(
+    study_id: UUID, request: Request, user: Owner
+) -> ExternalImportPreflight:
+    """Lets the client surface sign-in/permission/state errors before sending a large batch."""
+    rate(request, "study-external-preflight", 30, user.public_user_id)
+    ExternalImports(service(request)).authorize(user.id, study_id, token(request))
+    return ExternalImportPreflight(
+        ready=True, max_request_bytes=MAX_EXTERNAL_REQUEST, max_files=MAX_EXTERNAL_BATCH
+    )
 
-    async def bounded() -> AsyncGenerator[bytes, None]:
-        transferred = 0
-        async for chunk in request.stream():
-            transferred += len(chunk)
-            if transferred > MAX_EXTERNAL_REQUEST:
-                raise MultiPartException("external_size")
-            yield chunk
 
-    if not upload_slots.acquire(blocking=False):
-        raise DomainError("study_busy", 429)
+def _log_external(
+    event: str, body: UploadBody, *, status: int | None = None, **extra: object
+) -> None:
+    import_log.info(
+        event,
+        extra={"status_code": status, "received_bytes": body.received, **extra},
+    )
+
+
+async def _refuse_external(body: UploadBody, error: Exception, stage: str) -> None:
+    """Drain a refused upload (bounded) so the client receives the status, then log it."""
+    drained = await body.discard(EARLY_DRAIN_BYTES, EARLY_DRAIN_SECONDS)
+    status = error.status_code if isinstance(error, DomainError) else 500
+    detail = error.detail if isinstance(error, DomainError) else None
+    _log_external(
+        "study_external_import_refused",
+        body,
+        status=status,
+        stage=stage,
+        drained=drained,
+        detail=detail if isinstance(detail, str) and SAFE_DETAIL.fullmatch(detail) else None,
+        error_type=type(error).__name__,
+    )
+
+
+@router.post("/{study_id}/external-imports", response_model=ExternalImportResult)
+async def import_external(study_id: UUID, request: Request) -> ExternalImportResult:
+    body = UploadBody(request, MAX_EXTERNAL_REQUEST)
     try:
+        user = await run_in_threadpool(admit_external, request, study_id)
+        if request.headers.get("content-type", "").split(";", 1)[0].lower() != (
+            "multipart/form-data"
+        ):
+            raise DomainError("study_external_payload", 415)
+        if not upload_slots.acquire(blocking=False):
+            raise DomainError("study_busy", 429)
+    except Exception as error:
+        await _refuse_external(body, error, "admission")
+        raise
+    _log_external("study_external_import_admitted", body)
+    try:
+        importer = ExternalImports(service(request))
+        auth = (user.id, study_id, token(request))
         try:
             form = await MultiPartParser(
                 request.headers,
-                bounded(),
+                body.chunks(),
                 max_files=MAX_EXTERNAL_BATCH + 1,
                 max_fields=1,
                 max_part_size=2048,
             ).parse()
-        except MultiPartException as error:
-            if error.message == "external_size":
-                raise DomainError("study_external_size", 413) from None
-            raise DomainError("study_external_payload", 422) from None
+        except BodyTooLarge:
+            too_large = DomainError("study_external_size", 413)
+            await _refuse_external(body, too_large, "transfer")
+            raise too_large from None
+        except MultiPartException:
+            malformed = DomainError("study_external_payload", 422)
+            await _refuse_external(body, malformed, "transfer")
+            raise malformed from None
+        except ClientDisconnect:
+            _log_external("study_external_import_client_disconnected", body, stage="transfer")
+            raise DomainError("study_external_disconnected", 400) from None
+        _log_external("study_external_import_received", body)
         try:
             review_value = form.get("review")
             if not isinstance(review_value, str):
@@ -253,13 +317,23 @@ async def import_external(study_id: UUID, request: Request, user: Owner) -> Exte
                 archive is None and (not pictures or not manifest)
             ):
                 raise DomainError("study_external_payload", 422)
-            return await run_in_threadpool(
+            result = await run_in_threadpool(
                 importer.save, *auth, review, pictures, archive, manifest
             )
+        except Exception as error:
+            await _refuse_external(body, error, "import")
+            raise
         finally:
             await form.close()
     finally:
         upload_slots.release()
+    _log_external(
+        "study_external_import_completed",
+        body,
+        status=200,
+        detail=f"imported={result.imported},existing={result.existing},rejected={result.rejected}",
+    )
+    return result
 
 
 @router.get(
