@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 from contextlib import ExitStack
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -21,7 +22,7 @@ from aevyra_api.accounts import AccountService
 from aevyra_api.commercial.models import now
 from aevyra_api.commercial.state import DomainError
 from aevyra_api.config import Settings
-from aevyra_api.credits.models import User
+from aevyra_api.credits.models import AccountSession, User
 from aevyra_api.main import create_app
 from aevyra_api.owner import provision
 from aevyra_api.research.native_preview import NativePreview
@@ -29,7 +30,7 @@ from aevyra_api.research.worker import run_one
 from alembic import command
 from alembic.config import Config
 from pydantic import SecretStr
-from sqlalchemy import create_engine, event, func, select
+from sqlalchemy import create_engine, event, func, select, update
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -107,6 +108,17 @@ with tempfile.TemporaryDirectory(prefix="auvylen-study-fixtures-") as temporary:
     application.state.settings = settings
     application.state.sessions = sessions
     application.state.rate_limiter = FixtureLimiter()
+
+    def stale_sign_ins() -> dict[str, int]:
+        """Fixture-only control: age every session past the fresh Owner sign-in window."""
+        with sessions.begin() as session:
+            changed = session.execute(
+                update(AccountSession).values(created_at=now() - timedelta(hours=1))
+            ).rowcount
+        return {"sessions": int(changed or 0)}
+
+    # Registered only on this disposable server; the web proxy cannot reach /__fixture.
+    application.add_api_route("/__fixture/stale-sign-ins", stale_sign_ins, methods=["POST"])
     try:
         with ExitStack() as fixtures:
             if native_transport:

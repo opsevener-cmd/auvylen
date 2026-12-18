@@ -110,8 +110,13 @@ upload itself is refused, the API reads (up to 32 MiB / 60 s) and discards the b
 before answering, so the status reaches the browser. Error messages show the HTTP
 status and the API request ID, or say that the proxy answered.
 
+A stale Owner sign-in is confirmed inside the import panel ("Confirm it's you"), which
+scrolls into view and then repeats the same import. Every attempt ends in the panel with
+the receipt, an error with its HTTP status (or "no HTTP status"), or that prompt.
+
 Each import attempt logs fixed-vocabulary events in the API container (no payload,
-cookie or file names): `study_external_import_admitted`,
+cookie or file names): `study_external_import_preflight` (`status_code`, `detail`, e.g.
+403 `study_fresh_signin`), `study_external_import_admitted`,
 `study_external_import_received` (`received_bytes`), `study_external_import_completed`
 (counts in `detail`), `study_external_import_refused` (`status_code`, `stage`
 admission/transfer/import, `detail`, `drained`) and

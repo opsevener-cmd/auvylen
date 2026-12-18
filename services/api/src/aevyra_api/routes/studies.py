@@ -197,6 +197,10 @@ def photo_delete(
     return {"deleted": True, "cleanup_pending": data.drain(study_id) > 0}
 
 
+def safe_detail(detail: object) -> str | None:
+    return detail if isinstance(detail, str) and SAFE_DETAIL.fullmatch(detail) else None
+
+
 def admit_external(request: Request, study_id: UUID) -> User:
     """Every check the import needs before its body is read (same order as the dependencies)."""
     csrf(request)
@@ -215,8 +219,16 @@ def external_import_preflight(
     study_id: UUID, request: Request, user: Owner
 ) -> ExternalImportPreflight:
     """Lets the client surface sign-in/permission/state errors before sending a large batch."""
-    rate(request, "study-external-preflight", 30, user.public_user_id)
-    ExternalImports(service(request)).authorize(user.id, study_id, token(request))
+    try:
+        rate(request, "study-external-preflight", 30, user.public_user_id)
+        ExternalImports(service(request)).authorize(user.id, study_id, token(request))
+    except DomainError as error:
+        import_log.info(
+            "study_external_import_preflight",
+            extra={"status_code": error.status_code, "detail": safe_detail(error.detail)},
+        )
+        raise
+    import_log.info("study_external_import_preflight", extra={"status_code": 200})
     return ExternalImportPreflight(
         ready=True, max_request_bytes=MAX_EXTERNAL_REQUEST, max_files=MAX_EXTERNAL_BATCH
     )
@@ -242,7 +254,7 @@ async def _refuse_external(body: UploadBody, error: Exception, stage: str) -> No
         status=status,
         stage=stage,
         drained=drained,
-        detail=detail if isinstance(detail, str) and SAFE_DETAIL.fullmatch(detail) else None,
+        detail=safe_detail(detail),
         error_type=type(error).__name__,
     )
 

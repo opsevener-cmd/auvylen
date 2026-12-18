@@ -143,6 +143,24 @@ def test_oversized_refusal_is_not_drained(credits, tmp_path):
     assert code == 403 and events == ["start"]
 
 
+def test_preflight_logs_its_outcome(credits, tmp_path, caplog):
+    study = prepared(credits, tmp_path)
+    path = BASE + f"/{study}/external-imports/preflight"
+    caplog.set_level("INFO", logger="aevyra.studies.external_import")
+    credits.client.post(path, json={}, headers=csrf_headers(credits.client))
+    stale_sign_in(credits)
+    credits.client.post(path, json={}, headers=csrf_headers(credits.client))
+    events = [
+        (r.getMessage(), getattr(r, "status_code", None), getattr(r, "detail", None))
+        for r in caplog.records
+        if r.name == "aevyra.studies.external_import"
+    ]
+    assert events == [
+        ("study_external_import_preflight", 200, None),
+        ("study_external_import_preflight", 403, "study_fresh_signin"),
+    ]
+
+
 def test_preflight_reports_the_upload_checks_without_a_body(credits, tmp_path):
     study = prepared(credits, tmp_path)
     path = BASE + f"/{study}/external-imports/preflight"
