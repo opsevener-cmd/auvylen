@@ -159,8 +159,6 @@ export interface StudyAIImport {idempotency_key: string; annotations: StudyAIAnn
 export interface StudyAIImportResult {accepted: number; added: number}
 export interface StudyExternalImportRow {filename: string; status: "imported" | "existing" | "rejected"; photo_id: string | null; reason: string | null}
 export interface StudyExternalImportResult {batch_id: string; imported: number; existing: number; rejected: number; rows: StudyExternalImportRow[]}
-/** Server checks for an external import passed; the client sends the large upload only after this. */
-export interface StudyExternalImportPreflight {ready: true; max_request_bytes: number; max_files: number}
 
 /** Photo check: photo technique plus constructive appearance feedback (owner decision 2026-11-25). */
 export type PhotoCheckAvailability = "ready" | "disabled" | "not_configured" | "paid_tier_unconfirmed" | "paused";

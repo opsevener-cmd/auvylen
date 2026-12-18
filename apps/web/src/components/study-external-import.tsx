@@ -2,27 +2,9 @@
 
 import {useState, type FormEvent} from "react";
 import type {StudyExternalImportResult} from "@auvylen/contracts";
-import {AccountError, accountRequest, csrfToken, requestError} from "@/lib/account-api";
-import {studiesPath, studyAIReference, studyErrors, studyExternalImportSchema, studyExternalPreflightSchema} from "@/lib/studies-api";
+import {csrfToken, requestError} from "@/lib/account-api";
+import {studiesPath, studyAIReference, studyExternalImportSchema} from "@/lib/studies-api";
 import {useI18n} from "./i18n/provider";
-
-/** Reads a few bytes of each file, so an unreadable selection fails before the upload. */
-async function readable(files: File[]): Promise<boolean> {
-  try {
-    for (const file of files) {
-      await file.slice(0, 4).arrayBuffer();
-      await file.slice(Math.max(0, file.size - 4)).arrayBuffer();
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function zipSignature(file: File): Promise<boolean> {
-  const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
-  return head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04;
-}
 
 export function StudyExternalUpload({studyId, run, imported}: {
   studyId: string;
@@ -55,69 +37,37 @@ export function StudyExternalUpload({studyId, run, imported}: {
     body.set("review", JSON.stringify({review_reference: reference.trim(), rights_confirmed: true}));
     for (const file of pictures) body.append(zip ? "archive" : "photos", file);
     if (manifest) body.set("manifest", manifest);
-    const selected = manifest ? [...pictures, manifest] : pictures;
     setResult(null);
     const path = `${studiesPath}/${studyId}/external-imports`;
     void run(async () => {
       setUploading(true);
       let saved: StudyExternalImportResult;
       try {
-        // A file the browser cannot read (for example an iPad cloud file that is not on the
-        // device) otherwise fails inside fetch and looks like a network interruption.
-        if (!(await readable(selected))) {
-          throw new Error(t("This browser could not read a selected file. Save the files on this device, select them again and retry."));
+        const response = await fetch(`/api/v1${path}`, {
+          method: "POST", credentials: "same-origin", cache: "no-store", body,
+          headers: {"X-CSRF-Token": await csrfToken()}, signal: AbortSignal.timeout(300000),
+        });
+        if (response.status === 413) throw new Error(t("The server rejected the upload size. Check the 200 MiB request limit and active Caddy configuration."));
+        if ([500, 502, 504].includes(response.status)) {
+          throw new Error(t("Import service error (HTTP {status}). Check proxy and API logs. Refresh counts before retrying.", {status: response.status}));
         }
-        if (zip && !(await zipSignature(pictures[0]))) throw new Error(t("The selected file is not a ZIP archive."));
-        // Sign-in, permission and study-state checks run before the large upload, so their
-        // answer (including the fresh Owner sign-in prompt) always reaches this page.
-        const limits = await accountRequest(`${path}/preflight`, studyExternalPreflightSchema, {});
-        if (selected.reduce((total, file) => total + file.size, 0) > limits.max_request_bytes) {
-          throw new Error(t(studyErrors.study_external_size));
+        if (!response.ok) throw requestError(path, response.status, await response.text());
+        const parsed = studyExternalImportSchema.safeParse(await response.json());
+        if (!parsed.success) throw new Error(t("The server returned an invalid import receipt. Refresh study counts before retrying."));
+        saved = parsed.data;
+      } catch (cause) {
+        if (cause instanceof TypeError) throw new Error(t("Upload interrupted. Check the connection and the Caddy upload limit, then refresh study counts before retrying."));
+        if (cause instanceof DOMException && cause.name === "TimeoutError") {
+          throw new Error(t("The upload exceeded five minutes. Refresh study counts before retrying."));
         }
-        saved = await upload(path, body);
+        if (cause instanceof SyntaxError) throw new Error(t("The server returned an invalid import receipt. Refresh study counts before retrying."));
+        throw cause;
       } finally {
         setUploading(false);
       }
       setResult(saved);
       if (saved.imported) imported();
     });
-  }
-
-  async function upload(path: string, body: FormData): Promise<StudyExternalImportResult> {
-    let response: Response;
-    try {
-      response = await fetch(`/api/v1${path}`, {
-        method: "POST", credentials: "same-origin", cache: "no-store", body,
-        headers: {"X-CSRF-Token": await csrfToken()}, signal: AbortSignal.timeout(300000),
-      });
-    } catch (cause) {
-      if (cause instanceof AccountError) throw cause;
-      if (cause instanceof DOMException && cause.name === "TimeoutError") {
-        throw new Error(t("The upload exceeded five minutes. Refresh study counts before retrying."));
-      }
-      throw new Error(t("The connection closed before the server answered (no HTTP status). The server checks passed just before the upload, so this was a network or proxy interruption, not a manifest problem. Refresh study counts before retrying."));
-    }
-    // FastAPI sets X-Request-ID on every answer; Caddy's own errors (413, 502) have none.
-    const request = response.headers.get("x-request-id");
-    let text: string;
-    try {text = await response.text();} catch {
-      throw new Error(t("The server answered HTTP {status}, but the response was cut off. Refresh study counts before retrying.", {status: response.status}));
-    }
-    if (!response.ok) {
-      const mapped = requestError(path, response.status, text);
-      // Keep the sign-in prompt and retry flow for an expired or stale Owner session.
-      if (response.status === 401 || mapped.message === studyErrors.study_fresh_signin) throw mapped;
-      const message = response.status === 413 && !request
-        ? t("The proxy rejected the upload size. Check the 200 MiB request limit and the running Caddy configuration.")
-        : t(mapped.message);
-      const source = request ? t("API request ID {request}", {request}) : t("answered by the proxy, not the API");
-      throw new AccountError(response.status, t("{message} (HTTP {status}, {source})", {message, status: response.status, source}));
-    }
-    let payload: unknown = null;
-    try {payload = JSON.parse(text);} catch {/* An unparsable receipt is reported below. */}
-    const parsed = studyExternalImportSchema.safeParse(payload);
-    if (!parsed.success) throw new Error(t("The server returned an invalid import receipt. Refresh study counts before retrying."));
-    return parsed.data;
   }
 
   function downloadMapping() {

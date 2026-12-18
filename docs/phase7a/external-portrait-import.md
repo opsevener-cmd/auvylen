@@ -88,40 +88,6 @@ production Compose options and `up -d --no-deps --force-recreate proxy`.
 Check API and proxy logs around the attempt before retrying an interrupted upload.
 Do not share session cookies, private manifests or images.
 
-### Upload transport checks
-
-The GET header only proves the matcher. To prove the running proxy passes a large
-**POST** to FastAPI, send a 6.1 MB throwaway body without cookies (nothing can be stored;
-the API refuses it by Origin/CSRF after reading it):
-
-```sh
-head -c 6100000 /dev/zero > /tmp/transport-check.bin
-curl -sS -o /dev/null -D - -F 'review={}' -F 'archive=@/tmp/transport-check.bin;filename=check.zip;type=application/zip' "https://HOST/api/v1/research/studies/00000000-0000-4000-8000-000000000001/external-imports" | grep -i -E '^HTTP|x-request-id|x-auvylen-upload-policy'
-```
-
-Expect `HTTP/2 403`, an `x-request-id` and `external-200MiB`. A 413 **without**
-`x-request-id` means Caddy refused the size (stale proxy); a 502/504 without it means the
-proxy could not reach the API.
-
-The web client now runs `POST .../external-imports/preflight` (same Owner, fresh
-sign-in, Origin/CSRF and study-state checks, no upload) before sending the batch, so a
-stale Owner sign-in shows the sign-in prompt instead of an interrupted upload. If the
-upload itself is refused, the API reads (up to 32 MiB / 60 s) and discards the body
-before answering, so the status reaches the browser. Error messages show the HTTP
-status and the API request ID, or say that the proxy answered.
-
-Each import attempt logs fixed-vocabulary events in the API container (no payload,
-cookie or file names): `study_external_import_admitted`,
-`study_external_import_received` (`received_bytes`), `study_external_import_completed`
-(counts in `detail`), `study_external_import_refused` (`status_code`, `stage`
-admission/transfer/import, `detail`, `drained`) and
-`study_external_import_client_disconnected`. No `admitted` line for an attempt means
-the POST was refused before the upload or never reached the API.
-
-```sh
-docker logs --since 2h "$(docker ps -q -f name=api | head -n1)" 2>&1 | grep -E 'study_external_import|"status_code": (4|5)'
-```
-
 For Test1, capture the portrait and primary-rating counts before the import. If all
 47 rows pass, the expected result is 137 portraits and 895 primary ratings. The
 mapping must contain p091–p100 and c001–c037. A second import of the same package

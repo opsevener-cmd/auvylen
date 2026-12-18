@@ -1,5 +1,5 @@
 import {z} from "zod";
-import type {CollectionStudy, StudyAIAnnotation, StudyAIImportResult, StudyAssignment, StudyExport, StudyExternalImportPreflight, StudyExternalImportResult, StudyPhoto} from "@auvylen/contracts";
+import type {CollectionStudy, StudyAIAnnotation, StudyAIImportResult, StudyAssignment, StudyExport, StudyExternalImportResult, StudyPhoto} from "@auvylen/contracts";
 export const studiesPath = "/research/studies";
 const member = z.object({id: z.uuid(), role: z.string(), approved: z.boolean(), active: z.boolean(), verification_reference: z.string().nullable()});
 export const studyPhotoSchema: z.ZodType<StudyPhoto> = z.object({id: z.uuid(), source_type: z.enum(["participant", "external_dataset"]).default("participant"), review: z.string(), pose: z.string(), lighting: z.string(), rating_count: z.number().int().nonnegative(), created_at: z.string()});
@@ -28,9 +28,6 @@ export const studyExternalImportSchema: z.ZodType<StudyExternalImportResult> = z
     filename: z.string(), status: z.enum(["imported", "existing", "rejected"]),
     photo_id: z.uuid().nullable(), reason: z.string().nullable(),
   })),
-});
-export const studyExternalPreflightSchema: z.ZodType<StudyExternalImportPreflight> = z.object({
-  ready: z.literal(true), max_request_bytes: z.number().int().positive(), max_files: z.number().int().positive(),
 });
 export const studyErrors: Record<string, string> = {
   study_disabled: "Research collection is disabled. No participant data can be collected.",
@@ -74,7 +71,6 @@ export const studyErrors: Record<string, string> = {
   study_external_unavailable: "Select an open, paused, or closed development study.",
   study_external_payload: "Choose a ZIP or JPG files and a CSV or JSON manifest.",
   study_external_size: "The external portrait batch exceeds 200 MiB.",
-  study_external_disconnected: "The upload stopped before the server received the whole batch. Nothing was imported. Refresh study counts before retrying.",
   study_external_review: "Confirm the research rights and enter a private review reference.",
   study_external_no_export_data: "There are no eligible external portraits in this study.",
   study_ai_external_rights_required: "Enter the reviewed external rights hashes from the inventory.",

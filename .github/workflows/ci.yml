@@ -50,13 +50,6 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run mypy
       - run: uv run alembic -c services/api/alembic.ini upgrade head
-      # Real Caddy for the external-import transport test (same routes.caddy as production).
-      - name: Install pinned Caddy
-        run: |
-          curl -fsSL -o /tmp/caddy.tgz https://github.com/caddyserver/caddy/releases/download/v2.10.2/caddy_2.10.2_linux_amd64.tar.gz
-          echo "747df7ee74de188485157a383633a1a963fd9233b71fbb4a69ddcbcc589ce4e2cc82dacf5dbbe136cb51d17e14c59daeb5d9bc92487610b0f3b93680b2646546  /tmp/caddy.tgz" | sha512sum -c -
-          tar -xzf /tmp/caddy.tgz -C /tmp caddy
-          echo "CADDY_BIN=/tmp/caddy" >> "$GITHUB_ENV"
       # Reviewed-weight tests are opt-in: this hosted CPU does not reproduce the
       # pinned ONNX export. Full local --pretrained verification is documented in
       # docs/phase6-codex-review.md; never accept a different graph to satisfy CI.
