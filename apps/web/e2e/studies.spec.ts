@@ -230,3 +230,62 @@ test("real browser/proxy native preview transport: private queue, withholding, h
   expect((await other.request.get(`/api/v1/research/native-preview/jobs/${id}`)).status()).toBe(403);
   await other.close();
 });
+
+// Generated colour JPEGs in the v3 flat layout (47 JPGs + manifest.csv, ~6.1 MB), never real portraits.
+const v3Package = () => execFileSync("uv",["run","python","-c",
+  "import sys; sys.path.insert(0,'services/api/tests'); from test_external_import_transport import v3_package; sys.stdout.buffer.write(v3_package())",
+],{cwd:path.resolve(__dirname,"../../.."),maxBuffer:32*1024*1024});
+const counts = async (api: APIRequestContext, study: string) => {
+  const view = await (await api.get(`${base}/${study}`)).json();
+  return [view.photo_count, view.rating_count];
+};
+
+test("external import after a stale Owner sign-in: confirm, import 47, replay, and visible failures", async ({page}) => {
+  test.setTimeout(180000);
+  const errors: string[]=[];page.on("pageerror", e=>errors.push(e.message));
+  await login(page.request,"owner_god");
+  const created=await (await post(page.request,base,{...command(),title:"External import transport fixture",partition:"development",custodian_public_id:null,fixture_only:true})).json();
+  const study=created.id as string;
+  expect((await post(page.request,`${base}/${study}/consent`,{...command(),text_en:"Generated fixture consent for automated browser tests only. ".repeat(3),text_zh:"仅用于自动化浏览器测试的生成夹具同意书，不收集真实参与者数据。".repeat(2),contact_en:"Test operator, no real contact",contact_zh:"测试负责人，不进行真实联系",rights_reference:"authorized-generated-fixtures-v1"})).status()).toBe(200);
+  expect((await post(page.request,`${base}/${study}/action`,{...command(),action:"open",reason:"Study operator action"})).status()).toBe(200);
+  const before=await counts(page.request,study);
+  await page.goto(`/research/studies?study=${study}`);
+  const panel=page.getByRole("region",{name:"Import external dataset portraits"});
+  await panel.getByLabel("ZIP or JPG portraits").setInputFiles({name:"auvylen-external-import-47-v3-flat.zip",mimeType:"application/zip",buffer:v3Package()});
+  await panel.getByLabel("Private rights review reference").fill("EXT47-V3-FIXTURE-RESEARCH-ONLY");
+  await panel.getByRole("checkbox").check();
+  // The sign-in older than the fresh-Owner window, as on the VPS.
+  expect((await page.request.post("http://127.0.0.1:8148/__fixture/stale-sign-ins")).status()).toBe(200);
+  const uploads: string[]=[];
+  page.on("request", r=>{if (r.method()==="POST" && r.url().endsWith("/external-imports")) uploads.push(r.url());});
+  await panel.getByRole("button",{name:"Import reviewed portraits"}).click();
+  // The prompt appears next to the import panel, not only at the top of the page.
+  await expect(panel.getByRole("heading",{name:"Confirm it's you"})).toBeVisible();
+  await expect(panel.getByRole("heading",{name:"Confirm it's you"})).toBeInViewport();
+  await panel.getByLabel("Password").fill(password);
+  await panel.getByRole("button",{name:"Confirm and continue"}).click();
+  await expect(panel.getByRole("status").filter({hasText:"imported"})).toHaveText("47 imported · 0 already present · 0 rejected",{timeout:60000});
+  expect(uploads.length).toBe(1);
+  expect(await counts(page.request,study)).toEqual([before[0]+47,before[1]]);
+  const download=page.waitForEvent("download");
+  await panel.getByRole("button",{name:"Download filename to photo ID mapping"}).click();
+  const mapping=JSON.parse(await (await (await download).createReadStream()).toArray().then(parts=>Buffer.concat(parts).toString()));
+  expect(new Set(mapping.rows.map((row: {photo_id: string})=>row.photo_id)).size).toBe(47);
+  await panel.getByRole("button",{name:"Import reviewed portraits"}).click();
+  await expect(panel.getByRole("status").filter({hasText:"imported"})).toHaveText("0 imported · 47 already present · 0 rejected",{timeout:60000});
+  expect(await counts(page.request,study)).toEqual([before[0]+47,before[1]]);
+  // Every failure shape renders in the panel; none returns silently to the enabled form.
+  const failures: [string, (route: import("@playwright/test").Route)=>Promise<void>, RegExp][] = [
+    ["no HTTP status", route=>route.abort("connectionreset"), /no HTTP status/],
+    ["HTTP 502 from the proxy", route=>route.fulfill({status:502,body:"Bad gateway"}), /HTTP 502, answered by the proxy, not the API/],
+    ["HTTP 500 with request ID", route=>route.fulfill({status:500,headers:{"x-request-id":"fixture-request-1"},body:"{}"}), /HTTP 500, API request ID fixture-request-1/],
+    ["invalid receipt", route=>route.fulfill({status:200,contentType:"application/json",body:"{\"unexpected\":true}"}), /invalid import receipt/],
+  ];
+  for (const [, handler, message] of failures) {
+    await page.route("**/external-imports", handler, {times:1});
+    await panel.getByRole("button",{name:"Import reviewed portraits"}).click();
+    await expect(panel.getByRole("alert")).toHaveText(message);
+    await expect(panel.getByRole("button",{name:"Import reviewed portraits"})).toBeEnabled();
+  }
+  expect(errors).toEqual([]);
+});

@@ -1244,5 +1244,7 @@
   "API request ID {request}": "API 请求 ID {request}",
   "answered by the proxy, not the API": "由代理而非 API 返回",
   "{message} (HTTP {status}, {source})": "{message}（HTTP {status}，{source}）",
-  "The upload stopped before the server received the whole batch. Nothing was imported. Refresh study counts before retrying.": "服务器收到完整批次前上传已停止，没有导入任何内容。请刷新研究统计后再重试。"
+  "The upload stopped before the server received the whole batch. Nothing was imported. Refresh study counts before retrying.": "服务器收到完整批次前上传已停止，没有导入任何内容。请刷新研究统计后再重试。",
+  "The import stopped without a server answer. Refresh study counts before retrying.": "导入在服务器回应前停止。请刷新研究统计后再重试。",
+  "Another study action is still running. Wait for it to finish, then import again.": "另一个研究操作仍在进行。请等它完成后再导入。"
 }
