@@ -30,6 +30,8 @@ from aevyra_contracts.studies import (
     StudyAIPhoto,
     StudyCommand,
     StudyCreate,
+    StudyExternalHumanImport,
+    StudyExternalHumanImportView,
     StudyJoin,
     StudyView,
 )
@@ -51,6 +53,7 @@ from aevyra_api.routes.preferences import upload_slots
 from aevyra_api.studies.ai_annotations import MAX_AI_IMPORT_BYTES, AIImports, require_ai_import
 from aevyra_api.studies.exports import Exports
 from aevyra_api.studies.external import ExternalImports, filename
+from aevyra_api.studies.external_human import MAX_EXTERNAL_HUMAN_BYTES, ExternalHumanImports
 from aevyra_api.studies.models import ConsentVersion, Receipt, StudyAudit
 from aevyra_api.studies.service import Studies
 from aevyra_api.upload_body import BodyTooLarge, UploadBody
@@ -382,6 +385,33 @@ async def import_ai(study_id: UUID, request: Request, user: Owner) -> StudyAIImp
 
 
 @router.post(
+    "/{study_id}/external-human-ratings",
+    response_model=StudyExternalHumanImportView,
+    dependencies=[Depends(csrf)],
+)
+async def import_external_human(
+    study_id: UUID, request: Request, user: Owner
+) -> StudyExternalHumanImportView:
+    data = service(request)
+    require_ai_import(data)
+    await run_in_threadpool(rate, request, "study-external-human-import", 30, user.public_user_id)
+    if request.headers.get("content-type", "").split(";", 1)[0].strip() != "application/json":
+        raise DomainError("study_external_human_payload", 415)
+    payload = bytearray()
+    async for chunk in request.stream():
+        if len(payload) + len(chunk) > MAX_EXTERNAL_HUMAN_BYTES:
+            raise DomainError("study_external_human_size", 413)
+        payload.extend(chunk)
+    try:
+        body = StudyExternalHumanImport.model_validate_json(payload)
+    except ValidationError:
+        raise DomainError("study_external_human_payload", 422) from None
+    return await run_in_threadpool(
+        ExternalHumanImports(data).save, user.id, study_id, token(request), body
+    )
+
+
+@router.post(
     "/{study_id}/assignments", response_model=AssignmentView | None, dependencies=[Depends(csrf)]
 )
 def assign(
@@ -513,6 +543,7 @@ def export(study_id: UUID, body: ExportCreate, request: Request, user: Owner) ->
         include_adjusted=body.include_adjusted,
         include_ai=body.include_ai,
         include_external=body.include_external,
+        include_external_human=body.include_external_human,
     )
 
 

@@ -1,9 +1,9 @@
 import {z} from "zod";
-import type {CollectionStudy, StudyAIAnnotation, StudyAIImportResult, StudyAssignment, StudyExport, StudyExternalImportPreflight, StudyExternalImportResult, StudyPhoto} from "@auvylen/contracts";
+import type {CollectionStudy, StudyAIAnnotation, StudyAIImportResult, StudyAssignment, StudyExport, StudyExternalImportPreflight, StudyExternalImportResult, StudyExternalHumanImportResult, StudyPhoto} from "@auvylen/contracts";
 export const studiesPath = "/research/studies";
 const member = z.object({id: z.uuid(), role: z.string(), approved: z.boolean(), active: z.boolean(), verification_reference: z.string().nullable()});
-export const studyPhotoSchema: z.ZodType<StudyPhoto> = z.object({id: z.uuid(), source_type: z.enum(["participant", "external_dataset"]).default("participant"), review: z.string(), pose: z.string(), lighting: z.string(), rating_count: z.number().int().nonnegative(), created_at: z.string()});
-export const studySchema: z.ZodType<CollectionStudy> = z.object({id: z.uuid(), title: z.string(), partition: z.enum(["development", "holdout"]), status: z.string(), fixture_only: z.boolean(), retention_days: z.number().int(), can_manage: z.boolean(), can_administer: z.boolean(), consent: z.object({id: z.uuid(), version: z.number().int(), sha256: z.string(), text_en: z.string(), text_zh: z.string(), contact_en: z.string(), contact_zh: z.string(), rights_reference: z.string(), created_at: z.string()}).nullable(), memberships: z.array(member), members: z.array(member), photos: z.array(studyPhotoSchema), seal_sha256: z.string().nullable(), revision: z.number().int(), photo_count: z.number().int(), rating_count: z.number().int()});
+export const studyPhotoSchema: z.ZodType<StudyPhoto> = z.object({id: z.uuid(), source_type: z.enum(["participant", "external_dataset"]).default("participant"), review: z.string(), pose: z.string(), lighting: z.string(), rating_count: z.number().int().nonnegative(), external_human_rating_count: z.number().int().nonnegative().default(0), ai_rating_count: z.number().int().nonnegative().default(0), created_at: z.string()});
+export const studySchema: z.ZodType<CollectionStudy> = z.object({id: z.uuid(), title: z.string(), partition: z.enum(["development", "holdout"]), status: z.string(), fixture_only: z.boolean(), retention_days: z.number().int(), can_manage: z.boolean(), can_administer: z.boolean(), consent: z.object({id: z.uuid(), version: z.number().int(), sha256: z.string(), text_en: z.string(), text_zh: z.string(), contact_en: z.string(), contact_zh: z.string(), rights_reference: z.string(), created_at: z.string()}).nullable(), memberships: z.array(member), members: z.array(member), photos: z.array(studyPhotoSchema), seal_sha256: z.string().nullable(), revision: z.number().int(), photo_count: z.number().int(), rating_count: z.number().int(), external_human_rating_count: z.number().int().nonnegative().default(0), ai_rating_count: z.number().int().nonnegative().default(0)});
 export const studyAssignmentSchema: z.ZodType<StudyAssignment> = z.object({id: z.uuid(), expires_at: z.string(), not_before: z.string()});
 export const studyExportSchema: z.ZodType<StudyExport> = z.object({id: z.uuid(), status: z.string(), sha256: z.string(), images: z.number().int(), subjects: z.number().int(), expires_at: z.string()});
 export const studyStatusSchema = z.object({enabled: z.boolean(), ai_import_enabled: z.boolean().default(false), external_import_enabled: z.boolean().default(false), real_collection_enabled: z.boolean(), owner: z.boolean(), consumer_scoring_enabled: z.literal(false), export_min_raters: z.number().int().min(3)});
@@ -31,6 +31,11 @@ export const studyExternalImportSchema: z.ZodType<StudyExternalImportResult> = z
 });
 export const studyExternalPreflightSchema: z.ZodType<StudyExternalImportPreflight> = z.object({
   ready: z.literal(true), max_request_bytes: z.number().int().positive(), max_files: z.number().int().positive(),
+});
+export const studyExternalHumanImportSchema: z.ZodType<StudyExternalHumanImportResult> = z.object({
+  imported: z.number().int().nonnegative(), updated: z.number().int().nonnegative(),
+  rejected: z.number().int().nonnegative(),
+  rejections: z.array(z.object({row: z.number().int().positive(), reason: z.string()})),
 });
 export const studyErrors: Record<string, string> = {
   study_disabled: "Research collection is disabled. No participant data can be collected.",
@@ -78,6 +83,8 @@ export const studyErrors: Record<string, string> = {
   study_external_review: "Confirm the research rights and enter a private review reference.",
   study_external_no_export_data: "There are no eligible external portraits in this study.",
   study_ai_external_rights_required: "Enter the reviewed external rights hashes from the inventory.",
+  study_external_human_payload: "Use a JSON array of 1–500 ratings and complete both attestations.",
+  study_external_human_size: "The external human rating batch exceeds 256 KiB.",
   study_ai_disabled: "AI score upload is disabled.",
   study_ai_unavailable: "Open the development study before importing AI scores.",
   study_ai_invalid_payload: "Use the AI score JSON format shown in the portal.",

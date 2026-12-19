@@ -96,6 +96,26 @@ test("real browser/API study workflow: consent, verification, upload, independen
   await aiPanel.getByRole("checkbox").check();
   await aiPanel.getByRole("button", {name: "Import AI scores", exact: true}).click();
   await expect(aiPanel.getByRole("status")).toHaveText("1 scores accepted · 1 new scores saved");
+  const humanPanel = page.getByRole("region", {name: "Import external human ratings"});
+  expect(await contributor.getByRole("region", {name: "Import external human ratings"}).count()).toBe(0);
+  await humanPanel.getByLabel("External human rating file (JSON, 1–500 rows)").setInputFiles({
+    name: "generated-human-fixture.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify([
+      {photo_id: inventory[0].photo_id, rater_code: "H1", score: 6, scale: "1-7"},
+      {photo_id: inventory[0].photo_id, rater_code: "H2", score: 9, scale: "1-7"},
+    ])),
+  });
+  await humanPanel.getByLabel("Private rights review reference").fill("generated-fixture-review");
+  await humanPanel.getByRole("checkbox").nth(0).check();
+  await expect(humanPanel.getByRole("button", {name: "Import external human ratings"})).toBeDisabled();
+  await humanPanel.getByRole("checkbox").nth(1).check();
+  await humanPanel.getByRole("button", {name: "Import external human ratings"}).click();
+  await expect(humanPanel.getByRole("status")).toContainText("1 imported · 0 updated · 1 rejected");
+  await expect(humanPanel.getByRole("status")).toContainText("Row 2: Score must be a number within the declared scale.");
+  const updatedView = await (await page.request.get(`${base}/${study}`)).json();
+  expect(updatedView.rating_count).toBe(0);
+  expect(updatedView.external_human_rating_count).toBe(1);
+  expect(updatedView.ai_rating_count).toBe(1);
   const externalPanel = page.getByRole("region", {name: "Import external dataset portraits"});
   const jpg = Buffer.from(execFileSync("uv", ["run", "python", "-c",
     "from PIL import Image; import sys; Image.new('RGB',(224,224),(25,80,120)).save(sys.stdout.buffer,'JPEG')",
