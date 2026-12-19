@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated, Final, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 
 class Strict(BaseModel):
@@ -99,6 +99,7 @@ class ExportCreate(StudyCommand):
     include_adjusted: bool = Field(default=False, strict=True)
     include_ai: bool = Field(default=False, strict=True)
     include_external: bool = Field(default=False, strict=True)
+    include_external_human: bool = Field(default=True, strict=True)
 
 
 StudyProvenance = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_./:@-]{0,79}$")]
@@ -128,6 +129,48 @@ class StudyAIImportView(Strict):
     added: int
 
 
+class StudyExternalHumanRating(Strict):
+    photo_id: UUID
+    rater_code: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")]
+    score: float = Field(strict=True, allow_inf_nan=False)
+    scale: str = Field(pattern=r"^(0|[1-9][0-9]{0,2})-[1-9][0-9]{0,2}$")
+
+    @model_validator(mode="after")
+    def within_scale(self) -> "StudyExternalHumanRating":
+        lower, upper = map(int, self.scale.split("-"))
+        if lower >= upper or not lower <= self.score <= upper:
+            raise ValueError("Score outside declared scale")
+        return self
+
+
+class StudyExternalHumanImport(StudyCommand):
+    # Validate each row independently so malformed rows have individual rejection reasons.
+    ratings: list[JsonValue] = Field(min_length=1, max_length=500)
+    review_reference: StudyProvenance
+    rights_confirmed: Literal[True]
+    independent_adult_humans_confirmed: Literal[True]
+
+
+class StudyExternalHumanRejection(Strict):
+    row: int
+    reason: Literal[
+        "invalid_row",
+        "invalid_photo_id",
+        "invalid_rater_code",
+        "invalid_score",
+        "invalid_scale",
+        "photo_unavailable",
+        "duplicate_row",
+    ]
+
+
+class StudyExternalHumanImportView(Strict):
+    imported: int
+    updated: int
+    rejected: int
+    rejections: list[StudyExternalHumanRejection]
+
+
 class StudyAIPhoto(Strict):
     photo_id: UUID
     consent_sha256: ConsentDigest | None = None
@@ -155,6 +198,8 @@ class PhotoView(Strict):
     pose: str
     lighting: str
     rating_count: int
+    external_human_rating_count: int = 0
+    ai_rating_count: int = 0
     created_at: datetime
 
 
@@ -183,6 +228,8 @@ class StudyView(Strict):
     revision: int
     photo_count: int
     rating_count: int
+    external_human_rating_count: int = 0
+    ai_rating_count: int = 0
 
 
 class AssignmentView(Strict):

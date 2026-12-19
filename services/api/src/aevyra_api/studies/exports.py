@@ -28,6 +28,7 @@ from aevyra_api.studies.models import (
     AIAnnotation,
     Assignment,
     ConsentVersion,
+    ExternalHumanRating,
     ExternalPortrait,
     Member,
     Photo,
@@ -180,6 +181,52 @@ def mixed_annotations(
     return output.getvalue().encode()
 
 
+def external_human_annotations(
+    session: Session,
+    rows: list[tuple[Photo, list[Assignment]]],
+    external: list[tuple[Photo, ExternalPortrait]],
+) -> bytes | None:
+    paths = {photo.id: f"images/{photo.id}.jpg" for photo, _ in rows}
+    paths.update({photo.id: f"external-images/{photo.id}.jpg" for photo, _ in external})
+    annotations = list(
+        session.scalars(
+            select(ExternalHumanRating)
+            .where(ExternalHumanRating.photo_id.in_(paths))
+            .order_by(ExternalHumanRating.photo_id, ExternalHumanRating.rater_code)
+        )
+    )
+    if not annotations:
+        return None
+    output = StringIO()
+    writer = csv.writer(output)
+    writer.writerow(
+        [
+            "photo_id",
+            "image",
+            "source",
+            "rater_code",
+            "score",
+            "scale",
+            "review_reference",
+            "updated_at",
+        ]
+    )
+    for row in annotations:
+        writer.writerow(
+            [
+                row.photo_id,
+                paths[row.photo_id],
+                "external_human",
+                row.rater_code,
+                row.score,
+                row.scale,
+                row.review_reference,
+                aware(row.updated_at).isoformat(),
+            ]
+        )
+    return output.getvalue().encode()
+
+
 class Exports:
     def __init__(self, data: Studies):
         self.data = data
@@ -194,6 +241,7 @@ class Exports:
         include_adjusted: bool = False,
         include_ai: bool = False,
         include_external: bool = False,
+        include_external_human: bool = True,
     ) -> ExportView:
         self.data.enabled()
         if include_ai:
@@ -222,10 +270,12 @@ class Exports:
                     raise DomainError("study_export_integrity", 503)
                 with ZipFile(BytesIO(stored)) as archived:
                     names = archived.namelist()
+                    manifest = json.loads(archived.read("manifest.json"))
                     if (
                         ("adjusted.csv" in names) != include_adjusted
                         or ("mixed-annotations.csv" in names) != include_ai
                         or ("external-portraits.json" in names) != include_external
+                        or manifest.get("include_external_human", True) != include_external_human
                     ):
                         raise DomainError("study_request_conflict", 409)
                 return export_view(previous)
@@ -245,6 +295,7 @@ class Exports:
                 include_adjusted=include_adjusted,
                 include_ai=include_ai,
                 external=external,
+                include_external_human=include_external_human,
             )
             artifact, digest = self.data.export_store().put(study.id, bundle)
             try:
@@ -274,6 +325,7 @@ class Exports:
                         "revision": study.revision,
                         "include_ai": include_ai,
                         "include_external": include_external,
+                        "include_external_human": include_external_human,
                     },
                 )
                 result = export_view(row)
@@ -336,6 +388,7 @@ class Exports:
         include_adjusted: bool = False,
         include_ai: bool = False,
         external: list[tuple[Photo, ExternalPortrait]] | None = None,
+        include_external_human: bool = True,
     ) -> tuple[bytes, int]:
         # numpy-backed; imported only when an export is built.
         from aevyra_inference.native_data import Collection, Rights
@@ -595,6 +648,13 @@ class Exports:
                 ).encode()
             if include_ai:
                 files["mixed-annotations.csv"] = mixed_annotations(session, rows, external)
+            human_annotations = (
+                external_human_annotations(session, rows, external)
+                if include_external_human
+                else None
+            )
+            if human_annotations is not None:
+                files["external-human-ratings.csv"] = human_annotations
             for name, payload in files.items():
                 archive.writestr(name, payload)
                 hashes[name] = hashlib.sha256(payload).hexdigest()
@@ -612,6 +672,7 @@ class Exports:
                 "sha256": hashes,
                 "private_images": private_images,
                 "include_adjusted": include_adjusted,
+                "include_external_human": include_external_human,
                 "default_training_labels": "means.csv" if rows else None,
                 "deletion": "Recheck live status before every use; downloads cannot be recalled",
                 "split_policy": (
@@ -625,6 +686,8 @@ class Exports:
                 }
             if include_ai:
                 manifest["mixed_annotations"] = "mixed-annotations.csv"
+            if human_annotations is not None:
+                manifest["external_human_ratings"] = "external-human-ratings.csv"
             archive.writestr("manifest.json", json.dumps(manifest, sort_keys=True).encode())
         if output.tell() > MAX_EXPORT:
             raise DomainError("study_export_limit", 413)
@@ -724,8 +787,12 @@ def materialize(
                     and len(manifest.get("private_images", {})) != row.images
                 ):
                     raise ValueError("Incomplete private image inventory")
-                if commercial_consents and manifest.get("external_research"):
-                    raise ValueError("Use an export without the external research subset")
+                if commercial_consents and (
+                    manifest.get("external_research") or manifest.get("external_human_ratings")
+                ):
+                    raise ValueError(
+                        "Use an export without external research portraits or human ratings"
+                    )
                 paths = [*manifest["sha256"], *manifest.get("private_images", {}), "manifest.json"]
                 if any(Path(name).is_absolute() or ".." in Path(name).parts for name in paths):
                     raise ValueError("Invalid snapshot path")

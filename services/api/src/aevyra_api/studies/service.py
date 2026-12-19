@@ -41,8 +41,10 @@ from aevyra_api.entitlements import is_owner, product_access, require_owner
 from aevyra_api.preferences.images import DecodedImage
 from aevyra_api.research.storage import PrivateArtifactStore
 from aevyra_api.studies.models import (
+    AIAnnotation,
     Assignment,
     ConsentVersion,
+    ExternalHumanRating,
     Member,
     Person,
     Photo,
@@ -659,6 +661,25 @@ class Studies:
                 .group_by(Assignment.photo_id)
             ).all()
         )
+        external_counts: dict[UUID, int] = {}
+        ai_counts: dict[UUID, int] = {}
+        if admin and study.partition == "development":
+            external_counts = dict(
+                session.execute(
+                    select(ExternalHumanRating.photo_id, func.count())
+                    .join(Photo, Photo.id == ExternalHumanRating.photo_id)
+                    .where(Photo.study_id == study.id, Photo.artifact_id.is_not(None))
+                    .group_by(ExternalHumanRating.photo_id)
+                ).all()
+            )
+            ai_counts = dict(
+                session.execute(
+                    select(AIAnnotation.photo_id, func.count())
+                    .join(Photo, Photo.id == AIAnnotation.photo_id)
+                    .where(Photo.study_id == study.id, Photo.artifact_id.is_not(None))
+                    .group_by(AIAnnotation.photo_id)
+                ).all()
+            )
         return StudyView(
             id=study.id,
             title=study.title,
@@ -682,6 +703,8 @@ class Studies:
                     pose=p.pose,
                     lighting=p.lighting,
                     rating_count=rating_counts.get(p.id, 0),
+                    external_human_rating_count=external_counts.get(p.id, 0),
+                    ai_rating_count=ai_counts.get(p.id, 0),
                     created_at=p.created_at,
                 )
                 for p in photos
@@ -694,6 +717,8 @@ class Studies:
             )
             or 0,
             rating_count=sum(rating_counts.values()),
+            external_human_rating_count=sum(external_counts.values()),
+            ai_rating_count=sum(ai_counts.values()),
         )
 
     def list_studies(self, user_id: UUID) -> list[StudyView]:

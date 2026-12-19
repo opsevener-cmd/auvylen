@@ -8,6 +8,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -209,6 +210,20 @@ class AIAnnotation(Base):
     review_reference: Mapped[str] = mapped_column(String(80))
     score: Mapped[int] = mapped_column(Integer)
     imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ExternalHumanRating(Base):
+    __tablename__ = "collection_external_human_ratings"
+    __table_args__ = (
+        UniqueConstraint("photo_id", "rater_code", name="uq_collection_external_human_rater"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    photo_id: Mapped[UUID] = mapped_column(ForeignKey("collection_photos.id"))
+    rater_code: Mapped[str] = mapped_column(String(80))
+    score: Mapped[float] = mapped_column(Float)
+    scale: Mapped[str] = mapped_column(String(7))
+    review_reference: Mapped[str] = mapped_column(String(80))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class StudyExport(Base):
