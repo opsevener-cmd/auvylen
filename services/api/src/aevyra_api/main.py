@@ -16,9 +16,11 @@ from aevyra_api.commercial.fulfillment import SynchronousFulfillment
 from aevyra_api.commercial.orders import OrderService
 from aevyra_api.commercial.state import DomainError
 from aevyra_api.config import Settings
+from aevyra_api.credits.purchases import CreditPurchaseService
 from aevyra_api.database import DependencyChecks
 from aevyra_api.logging import configure_logging, request_id_context
 from aevyra_api.payments.mock import MockPaymentProvider
+from aevyra_api.payments.stripe_checkout import UrllibStripeClient
 from aevyra_api.routes import (
     accounts,
     aesthetic,
@@ -29,6 +31,7 @@ from aevyra_api.routes import (
     owner,
     photo_check,
     preferences,
+    purchases,
     research,
     scoring,
     studies,
@@ -56,6 +59,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.payment_events = PaymentEventProcessor(
             checks.sessions, application.state.fulfillment
         )
+        if config.stripe_checkout_enabled and config.stripe_secret_key and config.stripe_return_url:
+            application.state.credit_purchases = CreditPurchaseService(
+                checks.sessions,
+                UrllibStripeClient(config.stripe_secret_key.get_secret_value()),
+                config.stripe_return_url,
+            )
         try:
             yield
         finally:
@@ -187,6 +196,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(native_preview.router)
     application.include_router(studies.router)
     application.include_router(photo_check.router)
+    application.include_router(purchases.router)
     return application
 
 

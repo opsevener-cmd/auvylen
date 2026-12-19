@@ -33,6 +33,16 @@ export interface CreditEntry {id: string; amount: number; transaction_type: stri
 export interface Account {user: AccountUser; wallet: {balance: number; transactions: CreditEntry[]}; analyses: Analysis[]}
 export interface CreditProduct {slug: string; name: string; credit_cost: number; available: boolean}
 export interface RedemptionResult {credits_added: number; balance: number}
+/** Stripe Checkout Credit packs (test mode only until the owner approves live keys). */
+export interface CreditPack {slug: string; name: string; credits: number; price_amount: number; currency: string}
+export interface CreditCheckoutRequest {pack_slug: string}
+export interface CreditCheckout {public_purchase_id: string; checkout_url: string}
+export interface CreditPurchase {
+  public_purchase_id: string;
+  status: "CREATED" | "PENDING" | "PAID" | "EXPIRED" | "FAILED";
+  credits: number; price_amount: number; currency: string;
+  created_at: string; paid_at: string | null;
+}
 /** Self-service erasure. Uploaded photos are kept unless delete_photos is true. */
 export interface AccountDeleteRequest {password: string; confirmation: "DELETE"; delete_photos: boolean}
 export interface AccountDeleteResult {erased: true; photos_deleted: boolean}

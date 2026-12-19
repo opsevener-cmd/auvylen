@@ -106,12 +106,22 @@ class Settings(BaseSettings):
     gemini_advanced_price_output_per_m: Decimal = Field(default=Decimal("2.50"), gt=0, le=1000)
     gemini_advanced_thinking_level: Literal["", "minimal", "low"] = "minimal"
     free_hook_timeout_seconds: int = Field(default=30, ge=5, le=120)
+    # Stripe Checkout for Credit packs (docs/stripe-checkout.md). Test mode only: live keys
+    # are refused until the owner records a decision and a later change lifts this guard.
+    stripe_checkout_enabled: bool = False
+    stripe_secret_key: SecretStr | None = None
+    stripe_webhook_secret: SecretStr | None = None
+    # Site origin Checkout returns to, e.g. https://auvylen.duckdns.org
+    stripe_return_url: str | None = None
 
     @field_validator(
         "aesthetic_model_version",
         "aesthetic_manifest_sha256",
         "gemini_api_key",
         "study_collection_review_reference",
+        "stripe_secret_key",
+        "stripe_webhook_secret",
+        "stripe_return_url",
         mode="before",
     )
     @classmethod
@@ -166,6 +176,29 @@ class Settings(BaseSettings):
             "test",
         }:
             raise ValueError("Synthetic aesthetic checkpoints are forbidden in deployments")
+        if self.stripe_checkout_enabled:
+            secret = self.stripe_secret_key.get_secret_value() if self.stripe_secret_key else ""
+            webhook = (
+                self.stripe_webhook_secret.get_secret_value() if self.stripe_webhook_secret else ""
+            )
+            if not secret.startswith(("sk_test_", "rk_test_")):
+                raise ValueError("Stripe Checkout accepts test-mode secret keys only")
+            if not webhook.startswith("whsec_"):
+                raise ValueError("Stripe Checkout requires STRIPE_WEBHOOK_SECRET")
+            try:
+                target = urlsplit(self.stripe_return_url or "")
+            except ValueError:
+                raise ValueError("STRIPE_RETURN_URL must be a site origin") from None
+            local = target.hostname in {"localhost", "127.0.0.1"}
+            if (
+                target.scheme not in ({"https", "http"} if local else {"https"})
+                or not target.hostname
+                or target.path not in {"", "/"}
+                or target.query
+                or target.fragment
+                or target.username is not None
+            ):
+                raise ValueError("STRIPE_RETURN_URL must be a site origin")
         if self.public_pilot:
             if self.api_environment != "staging":
                 raise ValueError("PUBLIC_PILOT requires APP_ENV=staging")
