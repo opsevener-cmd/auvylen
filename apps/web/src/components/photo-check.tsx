@@ -60,19 +60,20 @@ export function PhotoCheck() {
   if (!status) return <section className="max-w-xl"><Heading/>{error ? <p role="alert" className="mt-6">{t(error)}</p> : <p className="mt-6">{t("Loading…")}</p>}</section>;
 
   const choose = (files: FileList | null) => {
-    setError(""); setResult(null);
+    setError(""); setResult(null); setSelfConfirmed(false);
     const list = Array.from(files ?? []).filter(file => ["image/jpeg", "image/png"].includes(file.type));
     if (list.length > status.max_photos) setError("You can check up to 5 photos at a time.");
     setSelected(list.slice(0, status.max_photos).map(file => ({file, url: URL.createObjectURL(file)})));
   };
   const check = async () => {
+    if (!selfConfirmed || busy) return;
     setBusy(true); setError("");
     try {
       const photos = await Promise.all(selected.map(item => shrinkPhoto(item.file).catch(() => {
         throw new Error("One of these photos could not be opened. Use JPEG or PNG photos.");
       })));
       const checked = await photoCheckRequest("/analyses", photoCheckResultSchema,
-        {photos, language: locale, self_and_adult_confirmed: true, roast: status.roast_available ? roast : "off"});
+        {photos, language: locale, self_and_adult_confirmed: selfConfirmed, roast: status.roast_available ? roast : "off"});
       setResult(checked);
       setSelfConfirmed(false); // Confirmed again for every upload.
       load();
@@ -107,11 +108,11 @@ export function PhotoCheck() {
       <p>{t("Choose 1 to 5 photos of yourself (JPEG or PNG)")}</p>
       {/* Styled label instead of the browser's untranslated file button. */}
       <label className="button-secondary mt-3 inline-flex cursor-pointer">{t(selected.length ? "Choose different photos" : "Choose photos")}
-        <input className="sr-only" type="file" accept="image/jpeg,image/png" multiple aria-label={t("Choose 1 to 5 photos of yourself (JPEG or PNG)")} onChange={event => choose(event.target.files)}/></label>
+        <input className="sr-only" type="file" disabled={busy} accept="image/jpeg,image/png" multiple aria-label={t("Choose 1 to 5 photos of yourself (JPEG or PNG)")} onChange={event => choose(event.target.files)}/></label>
       {selected.length > 0 && <ul className="mt-4 grid grid-cols-3 gap-3 sm:grid-cols-5">{selected.map(item => <li key={item.url}>
         {/* eslint-disable-next-line @next/next/no-img-element -- local preview, never uploaded from here */}
         <img src={item.url} alt="" className="aspect-[4/5] w-full rounded object-cover"/></li>)}</ul>}
-      <label className="mt-5 flex items-start gap-3"><input className="mt-1.5" type="checkbox" checked={selfConfirmed} onChange={event => setSelfConfirmed(event.target.checked)}/>{t("This is me and I'm 18+.")}</label>
+      <label className="mt-5 flex items-start gap-3"><input className="mt-1.5" type="checkbox" disabled={busy} checked={selfConfirmed} onChange={event => setSelfConfirmed(event.target.checked)}/>{t("This is me and I'm 18+.")}</label>
       {status.roast_available && <fieldset className="mt-4">
         <label className="flex items-start gap-3"><input className="mt-1.5" type="checkbox" checked={roast !== "off"} onChange={event => setRoast(event.target.checked ? "gentle" : "off")}/>{t("Roast me 🔥")}</label>
         {roast !== "off" && <div className="mt-2 flex gap-5 pl-7" role="radiogroup" aria-label={t("Roast level")}>
@@ -189,6 +190,13 @@ function ResultCard({photo, url, onAgain}: {photo: PhotoCheckPhoto; url?: string
           <button className="button-secondary mt-3" onClick={onAgain}>{t("Try another photo")}</button>
         </div>}
         {photo.quality_passed && <p className="mt-4 text-sm text-[#537462]">{t("Quality OK ✓")}</p>}
+        {photo.quality_passed && photo.native_score && <section className="mt-4 rounded-lg bg-[#eef3ed] p-4" aria-label={t("Auvylen AI score (beta)")}>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <h3 className="font-medium">{t("Auvylen AI score (beta)")}</h3>
+            <p className="text-2xl tabular-nums">{photo.native_score.score.toFixed(2)} <span className="text-base text-[#53655c]">/ 7</span></p>
+          </div>
+          <p className="mt-2 text-sm leading-5 text-[#46564e]">{t("Auvylen estimates how attractive this portrait may look to viewers, from 1 (lowest) to 7 (highest). This subjective score has no effect on photo quality or ranking.")}</p>
+        </section>}
         {photo.quality_passed && photo.appearance && <section className="mt-5 border-t border-black/10 pt-4" aria-label={t("What suits you")}>
           <h3 className="text-lg">{t("What suits you")}</h3>
           <List title="What's working" items={photo.appearance.strengths}/>

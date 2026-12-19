@@ -11,6 +11,7 @@ import pytest
 from aevyra_api.commercial.models import now
 from aevyra_api.credits.ledger import append_credit, lock_wallet
 from aevyra_api.credits.models import CreditTransaction, User, Wallet
+from aevyra_api.logging import JsonFormatter
 from aevyra_api.photo_check.consistency import summarize
 from aevyra_api.photo_check.gemini import (
     ENDPOINT,
@@ -1065,3 +1066,138 @@ def test_provider_failures_carry_a_safe_loggable_detail():
     assert error_status(b"") is None
     assert error_status(b'{"error": {"status": "key AIzaSecret leaked"}}') is None
     assert ProviderError("blocked", detail="Prohibited content").detail is None
+
+
+def test_native_beta_consent_quality_privacy_and_live_disable(
+    credits, tmp_path, monkeypatch, caplog
+):
+    from unittest.mock import Mock
+
+    from aevyra_inference import photo_ridge
+
+    register(credits.client)
+    reply = gemini_reply(
+        [
+            photo_json(2, scores=[6] * 6),
+            photo_json(0, "appears_under_18"),
+            photo_json(1, scores=[5] * 6),
+            photo_json(3, scores=[9] * 6),
+        ]
+    )
+    transport = FakeTransport([(200, reply), ok()])
+    configure(credits, transport, private_model_root=tmp_path)
+    flag = tmp_path / "photo-check-beta" / "enabled"
+    flag.parent.mkdir()
+    flag.touch()
+    model = Mock()
+    model.predict.side_effect = [8.5, 3.05]
+    load = Mock(return_value=model)
+    monkeypatch.setattr(photo_ridge, "load_model", load)
+    assert submit(credits).status_code == 403
+    accept(credits)
+    for value in (False, 1, "true", None):
+        response = credits.client.post(
+            BASE + "/analyses",
+            json={"photos": [jpeg()], "self_and_adult_confirmed": value},
+            headers=csrf_headers(credits.client),
+        )
+        assert response.status_code == 422
+    assert submit(credits, confirmed=False).status_code == 422
+    load.assert_not_called()
+    assert not transport.calls
+
+    photos = submit(credits, 4).json()["photos"]
+    assert "native_score" not in photos[0] and "native_score" not in photos[1]
+    assert photos[2]["native_score"] == {"score": 7, "version": photo_ridge.VERSION}
+    assert photos[3]["native_score"]["score"] == 3.05
+    assert photos[3]["rank"] == 1 and photos[3]["display_score"] == 9
+    assert model.predict.call_count == 2
+    assert model.predict.call_args.args == (base64.b64decode(jpeg()),)
+    with credits.sessions() as session:
+        stored = session.scalar(select(PhotoCheckAnalysis.result))
+        assert "native_score" not in json.dumps(stored)
+    events = [
+        json.loads(JsonFormatter().format(record))
+        for record in caplog.records
+        if record.msg == "photo_beta_scored"
+    ]
+    assert [event["score"] for event in events] == [7, 3.05]
+    assert all(
+        set(event) == {"event", "timestamp", "model_version", "score", "raw_score"}
+        for event in events
+    )
+    flag.unlink()
+    assert "native_score" not in submit(credits).json()["photos"][0]
+    load.assert_called_once()
+
+
+def test_beta_failure_and_mid_request_disable_preserve_gemini(
+    credits, tmp_path, monkeypatch, caplog
+):
+    from unittest.mock import Mock
+
+    from aevyra_inference import photo_ridge
+
+    register(credits.client)
+    configure(credits, FakeTransport([ok(), ok()]), private_model_root=tmp_path)
+    accept(credits)
+    flag = tmp_path / "photo-check-beta" / "enabled"
+    flag.parent.mkdir()
+    flag.touch()
+
+    def disable(image):
+        flag.unlink()
+        return 3.0
+
+    model = Mock()
+    model.predict.side_effect = RuntimeError("private testing details")
+    monkeypatch.setattr(photo_ridge, "load_model", lambda root: model)
+    for attempt in range(2):
+        data = submit(credits).json()
+        assert data["photos"][0]["quality_passed"]
+        assert "native_score" not in data["photos"][0]
+        assert data["free_checks_now"] == 3 - attempt
+        model.predict.side_effect = disable
+    logs = caplog.text
+    assert "photo_beta_unavailable" in logs and "private testing details" not in logs
+    assert "photo_beta_scored" not in logs
+
+
+def test_deployed_beta_requires_private_review_for_all_sources(tmp_path):
+    from aevyra_api.photo_check.beta import check_release
+    from aevyra_inference.engine import EnginePolicyError
+    from pydantic import ValidationError
+
+    path = tmp_path / "release.json"
+    with pytest.raises(FileNotFoundError):
+        check_release(tmp_path, "fixture", deployed=True)
+    source = dict(
+        license="test-only",
+        terms_url="https://example.test/terms",
+        commercial_use_permitted=True,
+        subject_consent_reference="fixture",
+        adult_age_verification="documented",
+    )
+    review = dict(
+        model_version="fixture",
+        review_reference="test-only",
+        london=dict(source, name="London"),
+        canada=dict(source, name="Canada"),
+        synthetic_use_reference="test-only",
+        encoder_use_reference="test-only",
+        user_facing_use_approved=True,
+    )
+    path.write_text(json.dumps(review))
+    check_release(tmp_path, "fixture", deployed=True)
+    with pytest.raises(EnginePolicyError):
+        check_release(tmp_path, "different-version", deployed=True)
+    for key in review:
+        path.write_text(json.dumps({k: v for k, v in review.items() if k != key}))
+        with pytest.raises(ValidationError):
+            check_release(tmp_path, "fixture", deployed=True)
+    for field in ("london", "canada"):
+        path.write_text(
+            json.dumps({**review, field: {**review[field], "license": "research only"}})
+        )
+        with pytest.raises(EnginePolicyError):
+            check_release(tmp_path, "fixture", deployed=True)

@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from aevyra_api.commercial.state import DomainError
+from aevyra_api.photo_check.beta import add_beta_scores
 from aevyra_api.photo_check.service import PhotoCheckService, prepare_photo
 from aevyra_api.preferences.images import MAX_REQUEST_BYTES
 from aevyra_api.routes.accounts import CurrentUser, config, csrf, rate, sessions
@@ -76,6 +77,8 @@ async def analyze(request: Request, user: CurrentUser) -> PhotoCheckResult:
                 raise DomainError("photo_check_confirmation_required", 422) from None
             raise DomainError("photo_check_invalid_photos", 422) from None
         photos = await run_in_threadpool(decode_photos, body)
-        return await run_in_threadpool(data.analyze, user.id, photos, body.language, body.roast)
+        result = await run_in_threadpool(data.analyze, user.id, photos, body.language, body.roast)
+        await run_in_threadpool(add_beta_scores, data.settings, body, result)
+        return result
     finally:
         provider_slots.release()
