@@ -99,6 +99,17 @@ export function requestError(path: string, status: number, responseBody = ""): A
       if (detail === "CSRF validation failed") return new AccountError(status, "Request verification expired or failed. Refresh this page and try again.");
       if (detail === "Request origin rejected") return new AccountError(status, "Request origin rejected. Open the private Codespaces URL directly and retry.");
     }
+    if (path === "/credit-checkout" || path === "/credit-packs" || path.startsWith("/credit-purchases/")) {
+      const purchase: Record<number, string> = {
+        401: "Sign in required or invalid credentials.",
+        403: "Request could not be verified. Reload and try again.",
+        404: path === "/credit-checkout" ? "This Credit pack is no longer available." : path === "/credit-packs" ? "Credit purchases are unavailable." : "This purchase could not be found.",
+        422: "Choose a Credit pack and try again.",
+        429: "Too many attempts. Please try again later.",
+        502: "The payment provider is unavailable. No payment was taken. Try again.",
+      };
+      return new AccountError(status, purchase[status] ?? "Service temporarily unavailable.");
+    }
     if (path === "/account/delete") {
       const deletion: Record<number, string> = {
         403: "Password is incorrect, or this account cannot be deleted. Reload and try again.",

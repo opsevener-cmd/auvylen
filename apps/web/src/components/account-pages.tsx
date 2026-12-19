@@ -9,6 +9,7 @@ import type {Account, CreditProduct} from "@auvylen/contracts";
 import {accountDeleteSchema, accountRequest, accountSchema, creditProductsSchema, redemptionSchema, sessionSchema} from "@/lib/account-api";
 import {analysisSchema} from "@/lib/api-schemas";
 import {safeNext} from "@/lib/safe-next";
+import {BuyCredits} from "@/components/credit-purchases";
 
 const inputClass = "mt-2 w-full rounded-md border border-black/20 bg-white p-3";
 const buttonClass = "mt-6 rounded-md bg-[#253e34] px-5 py-3 text-white disabled:opacity-50";
@@ -74,6 +75,7 @@ export function AccountPage({historyOnly = false, showAnalyses = false}: {histor
       <section id="credits" aria-labelledby="credits-title" className="mt-10 scroll-mt-24">
         <h2 id="credits-title" className="text-xl">{t("Credits")}</h2>
         <p className="mt-4 text-2xl">{account.user.role === "owner" ? t("Owner access · No Credit charge") : t("Balance: {value0} Credits", {value0: account.wallet.balance})}</p>
+        <BuyCredits/>
         <RedeemForm onRedeemed={balance => setAccount({...account, wallet: {...account.wallet, balance}})}/>
         <h3 className="mt-8 text-lg">{t("Recent credit transactions")}</h3>
         <ul className="mt-4 divide-y divide-black/10">{account.wallet.transactions.map(entry => <li key={entry.id} className="py-3">

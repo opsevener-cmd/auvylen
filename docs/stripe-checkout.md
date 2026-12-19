@@ -37,11 +37,24 @@ If the session call times out after Stripe created the session, the purchase is 
 with no session ID. A later paid event that names it in `client_reference_id` still
 grants the Credits: payment evidence wins over the local failure.
 
+## Frontend
+
+- The account page's Credits section shows "Buy Credits" when `GET /credit-packs` answers;
+  a 404 (feature disabled) hides it. Packs named `credits-*-test` are labelled test mode.
+  Buying posts `/credit-checkout` with the CSRF token, then calls
+  `window.location.assign(checkout_url)`; the browser only follows HTTPS URLs on
+  `checkout.stripe.com`.
+- `/credits/purchase?purchase=<id>` polls `GET /credit-purchases/<id>` every 2 s, up to 30
+  times, and shows Credits as added only for `PAID`. `result=success` changes nothing;
+  `result=cancelled` checks once. After the limit it offers "Check again".
+- The development proxy allows only these three routes. The webhook is never proxied by
+  Next.js; production Caddy sends `/api/*` straight to FastAPI. `Caddyfile.pilot` does not
+  route purchases.
+
 ## Not implemented
 
 - Refunds, disputes and `charge.refunded`: they need compensating ledger entries (which
   may drive a balance negative if the Credits were spent) and a separate design.
-- Frontend: a buy button and the `/credits/purchase` return page in `apps/web`.
 - Real prices: migration 0018 seeds placeholders (10 Credits £1.99, 30 Credits £4.99).
 - Account erasure keeps `credit_purchases` rows, like other append-only financial records.
 

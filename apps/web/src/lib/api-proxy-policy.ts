@@ -1,5 +1,5 @@
 const id = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-const account = /^v1\/(auth\/(csrf|register|login|logout|me)|account|redeem|credit-products|credit-analyses(?:\/[0-9a-f-]+(?:\/result)?)?)$/;
+const account = /^v1\/(auth\/(csrf|register|login|logout|me)|account|redeem|credit-products|credit-packs|credit-checkout|credit-purchases\/cp_[0-9a-f]{32}|credit-analyses(?:\/[0-9a-f-]+(?:\/result)?)?)$/;
 const research = new RegExp(`^v1/research/(status|aesthetic/(?:status|analyses(?:/${id}(?:/delete)?)?)|jobs(?:/${id}(?:/cancel)?)?|preferences/(models(?:/${id}/(?:edit|delete))?|extractors|train|predict|projects|datasets(?:/${id}(?:/(edit|delete|pairs|readiness|images(?:/${id}/(content|edit|rating|delete))?))?)?))$`);
 const study = new RegExp(`^v1/research/studies(?:/(?:status|join|resolve-invite|${id}(?:/(?:consent|action|withdraw|receipts|quality|audit|members/${id}/review|photos(?:/${id}/(?:content|review|delete))?|assignments(?:/${id}/(?:content|view|rating))?|exports(?:/${id}(?:/content)?)?|external-human-ratings|ai-annotations(?:/photos)?|external-imports(?:/preflight)?))?))?$`);
 const nativePreview = new RegExp(`^v1/research/native-preview/(?:status|jobs(?:/${id}(?:/delete)?)?)$`);
