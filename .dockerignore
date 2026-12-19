@@ -50,6 +50,8 @@ logs
 **/*.pkl
 **/*.npy
 **/*.npz
+# Private photo-check release evidence
+**/release.json
 **/*.h5
 **/*.hdf5
 **/*.jpg

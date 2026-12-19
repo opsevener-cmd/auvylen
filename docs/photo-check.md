@@ -363,10 +363,58 @@ Git, builds, CI artifacts, web storage and chat logs.
    with mean 3.10. Stop rollout and investigate preprocessing if typical portraits
    routinely yield 5–7. This summary is not a target for rescaling new scores.
 
-### Live switch
+### Operator checks and live switch
 
-After clearance and validation, creating the empty `enabled` file turns the beta
-on. To turn it off immediately for new checks and suppress pending predictions,
+The operator script works with an API image that already contains the photo-check
+beta. Run it from a reviewed checkout on the VPS. It uses the private model volume
+and accepts artifact bytes on stdin. No web upload or database migration is needed.
+Use the same Compose project and environment as the running API.
+
+```bash
+cd /opt/auvylen-b
+dc() { docker compose --env-file .env.production -p auvylen-b -f docker-compose.prod.yml --profile research "$@"; }
+photo_beta() { dc run --rm --no-deps -T api python -c "$(cat scripts/photo_beta.py)" "$@"; }
+photo_beta status
+```
+
+`status` reads the flag, validates both SHA-256 hashes, checks the private release
+record against the deployed policy and checks Gemini configuration without calling
+Google. It does not run inference, change state or print private references. The
+report describes the selected Compose image and volume. Check that the API image
+matches the running service before changing anything. A missing module means the
+image needs a release containing this feature.
+
+Stage only missing files while the switch is off. Set `RIDGE_PATH` and
+`ENCODER_PATH` to the private local paths of the two pinned files above. The
+installer rejects bad hashes and never overwrites existing files.
+
+```bash
+photo_beta stage-ridge < "$RIDGE_PATH"
+photo_beta stage-encoder < "$ENCODER_PATH"
+photo_beta status
+```
+
+After reviewing the underlying document, use `REVIEW_PATH` for the resulting
+private release JSON. Do not send the original consent document to this command.
+Schema validation cannot verify the truth of a rights statement.
+
+```bash
+photo_beta stage-review < "$REVIEW_PATH"
+photo_beta check
+```
+
+`check` leaves the flag unchanged. It verifies the head against zero, e0 and
+10 × e0 and runs a generated two-colour pattern through the real encoder and head.
+It compares the unclamped result against a recorded CPU reference of 3.227 with
+a tolerance of 0.15 for quantized CPU variation. The pattern tests the pipeline
+without evaluating a person. It does not measure model accuracy.
+
+Only after approval, `photo_beta enable` repeats all checks, requires ready Gemini
+configuration and creates the flag on success. The operator must supply a valid
+review. A failed check does not change an existing flag. Use `photo_beta disable`
+or the direct rollback command below to remove it.
+
+To turn it off immediately for new checks and suppress pending predictions,
 remove the file. No rebuild or restart is needed. Already delivered results remain
 visible in the current tab until dismissed or refreshed.
 
