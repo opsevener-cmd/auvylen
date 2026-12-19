@@ -46,6 +46,11 @@ x-app-environment: &app-environment
   AESTHETIC_SCORING_ENABLED: ${AESTHETIC_SCORING_ENABLED:-false}
   AESTHETIC_MODEL_VERSION: ${AESTHETIC_MODEL_VERSION:-}
   AESTHETIC_MANIFEST_SHA256: ${AESTHETIC_MANIFEST_SHA256:-}
+  # Stripe Checkout Credit packs (docs/stripe-checkout.md): test-mode keys only.
+  STRIPE_CHECKOUT_ENABLED: ${STRIPE_CHECKOUT_ENABLED:-false}
+  STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+  STRIPE_RETURN_URL: ${STRIPE_RETURN_URL:-}
   # Free photo check (docs/photo-check.md): off until enabled with a paid-tier Gemini key.
   FREE_HOOK_ENABLED: ${FREE_HOOK_ENABLED:-false}
   GEMINI_API_KEY: ${GEMINI_API_KEY:-}

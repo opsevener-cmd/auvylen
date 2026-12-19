@@ -62,7 +62,10 @@ timeouts, retries and an outbox/reconciliation design before real workloads are 
 
 ## Future providers — not implemented
 
-`POST /api/v1/payments/webhooks/{provider}` is reserved but absent. A future adapter must
+Credit packs now use Stripe Checkout in test mode through
+`POST /api/v1/payments/webhooks/stripe`; see [stripe-checkout.md](stripe-checkout.md). That
+flow is separate from the mock Order flow below. Other providers remain absent:
+`POST /api/v1/payments/webhooks/{provider}` is reserved. A future adapter must
 verify authenticity before returning a normalized VerifiedPaymentEvent. Never bind that
 internal model directly to an unverified HTTP body.
 

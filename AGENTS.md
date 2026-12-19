@@ -131,7 +131,10 @@ for financial mutations; use durable unique keys and transactions for event idem
 Commit payment confirmation before scoring. Mock commercial routes must stay disabled
 in production. First-party accounts are authorized. Phase 4B authorizes private adult-image
 ingestion, annotations and real custom models only after consent, ownership, decoding,
-retention and resource safeguards are implemented. Real payment integrations remain excluded.
+retention and resource safeguards are implemented. Real payment integrations remain excluded,
+except Stripe Checkout **test mode** for Credit packs (co-lead decision 2026-12-19, see
+docs/stripe-checkout.md). Live keys and live-mode events stay refused until the owner records
+a decision to go live; only the verified Stripe webhook may mark a purchase PAID.
 
 Credit history is append-only. Lock wallets for every financial mutation, derive balance
 from ledger history, and use compensating entries for corrections/refunds. Keep refund

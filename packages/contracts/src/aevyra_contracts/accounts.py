@@ -85,6 +85,36 @@ class CreditProductView(BaseModel):
     available: bool
 
 
+class CreditPackView(BaseModel):
+    """A Credit pack sold through Stripe Checkout. Prices are integer minor units."""
+
+    slug: str
+    name: str
+    credits: int
+    price_amount: int
+    currency: str
+
+
+class CreditCheckoutRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    pack_slug: str = Field(min_length=1, max_length=100)
+
+
+class CreditCheckoutView(BaseModel):
+    public_purchase_id: str
+    checkout_url: str
+
+
+class CreditPurchaseView(BaseModel):
+    public_purchase_id: str
+    status: Literal["CREATED", "PENDING", "PAID", "EXPIRED", "FAILED"]
+    credits: int
+    price_amount: int
+    currency: str
+    created_at: datetime
+    paid_at: datetime | None
+
+
 class AccountView(BaseModel):
     user: UserView
     wallet: WalletView

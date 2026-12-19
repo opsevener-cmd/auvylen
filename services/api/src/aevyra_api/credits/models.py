@@ -124,3 +124,53 @@ class Redemption(Base):
     )
     redeemed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     source_metadata: Mapped[dict[str, JsonValue]] = mapped_column(JSON)
+
+
+class CreditPack(Base):
+    """A server-side Credit pack. Price and Credits come only from this record."""
+
+    __tablename__ = "credit_packs"
+    __table_args__ = (
+        CheckConstraint("credits > 0 AND price_amount > 0", name="ck_credit_pack_terms"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    slug: Mapped[str] = mapped_column(String(100), unique=True)
+    name: Mapped[str] = mapped_column(String(200))
+    credits: Mapped[int] = mapped_column(Integer)
+    price_amount: Mapped[int] = mapped_column(Integer)
+    currency: Mapped[str] = mapped_column(String(3))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class CreditPurchase(Base):
+    """One Stripe Checkout Session for one pack. Terms are copied from the pack at start."""
+
+    __tablename__ = "credit_purchases"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('CREATED','PENDING','PAID','EXPIRED','FAILED')",
+            name="ck_credit_purchase_status",
+        ),
+        CheckConstraint("credits > 0 AND amount > 0", name="ck_credit_purchase_terms"),
+        CheckConstraint(
+            "(status = 'PAID') = (credit_transaction_id IS NOT NULL AND paid_at IS NOT NULL)",
+            name="ck_credit_purchase_paid",
+        ),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    public_purchase_id: Mapped[str] = mapped_column(String(40), unique=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    pack_id: Mapped[UUID] = mapped_column(ForeignKey("credit_packs.id"))
+    credits: Mapped[int] = mapped_column(Integer)
+    amount: Mapped[int] = mapped_column(Integer)
+    currency: Mapped[str] = mapped_column(String(3))
+    provider: Mapped[str] = mapped_column(String(30))
+    provider_session_id: Mapped[str | None] = mapped_column(String(255), unique=True)
+    status: Mapped[str] = mapped_column(String(20), default="CREATED")
+    credit_transaction_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("credit_transactions.id"), unique=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
