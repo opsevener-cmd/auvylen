@@ -26,6 +26,16 @@ describe("photo check client", () => {
     expect(() => photoCheckResultSchema.parse({...result, photos: Array(6).fill(photo)})).toThrow();
     expect(photoCheckStatusSchema.parse(status).next_free_on).toBe("2026-11-30");
   });
+  it("allows an omitted beta and validates its separate 1–7 scale", () => {
+    const parse = (score: number) => photoCheckResultSchema.parse({...result,
+      photos: [{...photo, native_score: {score, version: "test-v1"}}]}).photos[0];
+    expect(photoCheckResultSchema.parse(result).photos[0]).not.toHaveProperty("native_score");
+    for (const score of [1, 3.05, 7]) {
+      expect(parse(score).native_score?.score).toBe(score);
+      expect(parse(score).display_score).toBe(7.5);
+    }
+    for (const score of [0, 7.01, NaN]) expect(() => parse(score)).toThrow();
+  });
   it("requires the quality gate flag on every photo", () => {
     const {quality_passed: _omitted, ...withoutGate} = photo;
     void _omitted;

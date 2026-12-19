@@ -5,7 +5,7 @@ from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # v2 covers appearance analysis; everyone who accepted v1 must accept again.
 CONSENT_VERSION = "gemini-paid-v2"
@@ -93,6 +93,13 @@ class PhotoCheckRequest(BaseModel):
     self_and_adult_confirmed: Literal[True]
     roast: RoastLevel = "off"
 
+    @field_validator("self_and_adult_confirmed", mode="before")
+    @classmethod
+    def require_explicit_confirmation(cls, value: object) -> Literal[True]:
+        if value is not True:
+            raise ValueError("Explicit confirmation required")
+        return True
+
 
 class PhotoScores(BaseModel):
     lighting: Score
@@ -116,6 +123,11 @@ class PhotoRoast(BaseModel):
     vibe: Archetype | None
 
 
+class NativeScore(BaseModel):
+    version: str
+    score: float = Field(ge=1, le=7, allow_inf_nan=False)
+
+
 class PhotoCheckPhoto(BaseModel):
     index: int
     rank: int | None
@@ -128,6 +140,7 @@ class PhotoCheckPhoto(BaseModel):
     tips: list[str]
     # True when usable and raw_score >= QUALITY_GATE; only then are appearance/roast present.
     quality_passed: bool
+    native_score: NativeScore | None = Field(default=None, exclude_if=lambda value: value is None)
     appearance: PhotoAppearance | None = None
     roast: PhotoRoast | None = None
 

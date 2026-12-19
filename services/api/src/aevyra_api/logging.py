@@ -8,6 +8,18 @@ request_id_context: ContextVar[str | None] = ContextVar("request_id", default=No
 
 class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
+        # These events deliberately omit even the middleware request ID.
+        if record.name == "aevyra.photo_check.beta":
+            event = {"timestamp": datetime.now(UTC).isoformat(), "event": record.msg}
+            if record.msg == "photo_beta_scored":
+                event.update(
+                    model_version=getattr(record, "model_version", None),
+                    raw_score=getattr(record, "raw_score", None),
+                    score=getattr(record, "score", None),
+                )
+            else:
+                event.update(error_type=getattr(record, "error_type", None))
+            return json.dumps(event)
         # Deliberately omit exception text, request bodies, headers and connection URLs.
         exception_type = (
             record.exc_info[0].__name__ if record.exc_info and record.exc_info[0] else None

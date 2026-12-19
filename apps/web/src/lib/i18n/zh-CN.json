@@ -1141,6 +1141,8 @@
   "Photo quality {score}/10. Retake it with the tips above, then check your look.": "照片质量 {score}/10，按上面的建议重拍一张，再来看颜值评价。",
   "Try another photo": "换一张试试",
   "Quality OK ✓": "照片质量合格 ✓",
+  "Auvylen AI score (beta)": "Auvylen AI 评分（测试版）",
+  "Auvylen estimates how attractive this portrait may look to viewers, from 1 (lowest) to 7 (highest). This subjective score has no effect on photo quality or ranking.": "Auvylen 估计这张人像在他人眼中的吸引力，1 分最低，7 分最高。评分带有主观性，不影响照片质量分或排名。",
   "Advanced analysis": "进阶分析",
   "Choose your personal rating, 1–5": "选择您的个人评分，1–5 分",
   "1 · Much less attractive than average · 3 · About average · 5 · Much more attractive than average": "1 · 明显低于平均吸引力 · 3 · 大约平均 · 5 · 明显高于平均吸引力",

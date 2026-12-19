@@ -42,6 +42,7 @@ test("photo check: consent, own-face confirmation, quota, appearance, hidden AI 
         // Below the 6.0 quality gate: technique feedback only, no appearance, band or roast.
         {index: 0, rank: 2, usable: true, refusal_reason: null, scores: scores(5), raw_score: 5, display_score: 5, tips: ["Face a window for softer light"], quality_passed: false, appearance: null, roast: null},
         {index: 1, rank: 1, usable: true, refusal_reason: null, scores: scores(8), raw_score: 8, display_score: 8, tips: [], quality_passed: true, appearance: appearance(4),
+          native_score: advanced ? {version: "test-v1", score: 3.249} : undefined,
           roast: roasted ? {lines: ["That ceiling light is auditioning for a crime drama."], vibe: "hk_film_lead_90s"} : null},
         {index: 2, rank: null, usable: false, refusal_reason: "cannot_analyse", scores: null, raw_score: null, display_score: null, tips: [], quality_passed: false, appearance: null, roast: null},
       ]}});
@@ -65,6 +66,7 @@ test("photo check: consent, own-face confirmation, quota, appearance, hidden AI 
   await expect(page.getByText("This one was free.")).toBeVisible();
   await expect(page.getByText("Advanced analysis")).toHaveCount(0);
   await expect(page.getByText("8.0")).toBeVisible();
+  await expect(page.getByText("Auvylen AI score (beta)")).toHaveCount(0);
   await expect(page.getByText("We can't analyse this photo.")).toBeVisible();
   await expect(page.locator("article").first()).toContainText("Best photo");
   await expect(page.getByRole("heading", {name: "What suits you"}).first()).toBeVisible();
@@ -98,6 +100,11 @@ test("photo check: consent, own-face confirmation, quota, appearance, hidden AI 
   await expect(page.getByText("That ceiling light is auditioning for a crime drama.")).toBeVisible();
   await expect(page.getByText("Vibe: 90s Hong Kong film lead")).toBeVisible();
   expect(uploads[1].roast).toBe("spicy");
+  const beta = page.getByRole("region", {name: "Auvylen AI score (beta)"});
+  await expect(beta).toHaveCount(1);
+  await expect(beta).toContainText("3.25 / 7");
+  await expect(beta).toContainText("1 (lowest) to 7 (highest)");
+  await expect(best.getByText("8.0")).toBeVisible();
   await expect(page.getByText("Advanced analysis")).toBeVisible();
 
   // Chinese copy.
@@ -105,6 +112,7 @@ test("photo check: consent, own-face confirmation, quota, appearance, hidden AI 
   await expect(page.getByRole("heading", {name: "你的哪张照片效果最好？"})).toBeVisible();
   await expect(page.getByText("氛围感：90 年代港片主角")).toBeVisible();
   await expect(page.getByText("进阶分析")).toBeVisible();
+  await expect(page.getByRole("heading", {name: "Auvylen AI 评分（测试版）"})).toBeVisible();
   await expect(page.getByText("照片质量 5.0/10，按上面的建议重拍一张，再来看颜值评价。")).toBeVisible();
   // "Try another photo" goes straight back to choosing photos.
   await page.getByRole("button", {name: "换一张试试"}).click();

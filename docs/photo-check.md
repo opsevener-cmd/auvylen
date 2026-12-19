@@ -304,3 +304,76 @@ run `dc up -d api`.
   the consistency check to measure it.
 - How often the model writes a line the safety filter drops. Dropped lines are never shown
   or logged. If roasts often come back empty, the prompt needs tuning.
+
+## Optional Auvylen AI score (beta)
+
+The default is **off**. The existing `POST /api/v1/photo-check/analyses` endpoint
+can return an extra `native_score` object with a numeric `score` (1–7) and a
+`version` per eligible photo. When off or unavailable the field is absent. No
+separate upload, charge, table or model download occurs. The Gemini prompt, technique
+mean, ranking, impression and quota calculation stay unchanged.
+
+Both versioned consent and an explicit JSON boolean `self_and_adult_confirmed: true`
+are required. The beta only runs after successful settlement on usable photos that
+pass the existing 6/10 quality gate. It uses the validated upload in memory before
+Gemini-specific JPEG recompression. Neither the photo nor its embedding is saved.
+The beta is attached to the response after the existing result is stored. At INFO,
+each scored photo emits one `photo_beta_scored` event containing only UTC timestamp,
+event name, model version, raw score and clamped score. No account, request, check,
+image identifiers or review references are included. Failures preserve the Gemini
+result and emit `photo_beta_unavailable` with the error class only.
+
+### Private installation and review
+
+Use the existing model path under the private API/worker volume. In the
+commands below, `dc` is the [production Compose helper](phase7a/vps-ops-checklist.md).
+Keep the original rights document, private references and both model files out of
+Git, builds, CI artifacts, web storage and chat logs.
+
+1. Leave the `enabled` file absent. Stage the two immutable files in
+   `$PRIVATE_MODEL_ROOT/photo-check-beta` (directory mode 0700, files 0600,
+   API UID 10001). The API checks both SHA-256 pins before loading.
+   - `model_ridge_clip_calibrated_all197.npz` from the owner's private archive.
+   - [Xenova vision_model_quantized.onnx](https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/onnx/vision_model_quantized.onnx).
+2. Verify the actual private review covers user-facing use of London and Canada
+   images and ratings, synthetic training data, and the quantized CLIP encoder.
+   A study import reference alone cannot establish this. If any scope is missing,
+   leave the beta off. Only after verification, record the document's opaque
+   reference in `release.json` in the same private directory. The schema is
+   `ReleaseReview` in `services/api/src/aevyra_api/photo_check/beta.py`.
+   Include the exact `model_version` (`clip-b32-q8-ridge-all197-v1`),
+   `review_reference`, `synthetic_use_reference`, `encoder_use_reference`,
+   `user_facing_use_approved` and separate `london` and `canada` objects.
+   Each needs its name, license, terms_url, commercial_use_permitted,
+   subject_consent_reference and documented adult_age_verification. Never put
+   personal details in this file. All environments except isolated automated
+   tests require these checks and the engine registry policy.
+3. In the private test environment run the following with the staged model directory.
+   The real-weight test checks the intercept (2.697), first unit vector (3.050),
+   L2 invariance and ONNX inference. No private artifacts are needed for ordinary CI.
+
+   ```bash
+   PHOTO_BETA_TEST_ROOT="$PRIVATE_MODEL_ROOT/photo-check-beta" uv run pytest services/inference/tests/test_photo_ridge.py
+   ```
+
+   The encoder uses RGB, bicubic shortest edge 224, center crop, CLIP mean and
+   standard deviation, NCHW float32, and one 512-dimensional image embedding per
+   run. L2-normalize before applying the calibrated coefficients once. Clamp only
+   after adding the intercept. The supplied training-set summary is 1.72–4.84
+   with mean 3.10. Stop rollout and investigate preprocessing if typical portraits
+   routinely yield 5–7. This summary is not a target for rescaling new scores.
+
+### Live switch
+
+After clearance and validation, creating the empty `enabled` file turns the beta
+on. To turn it off immediately for new checks and suppress pending predictions,
+remove the file. No rebuild or restart is needed. Already delivered results remain
+visible in the current tab until dismissed or refreshed.
+
+```bash
+dc exec -T api sh -ec 'rm -f "$PRIVATE_MODEL_ROOT/photo-check-beta/enabled"'
+```
+
+Confirm a fresh eligible check has no `native_score` key and no beta panel.
+The CPU session loads lazily once per process, with one inference at a time.
+Restart the API to release cached model memory after a rollback.
