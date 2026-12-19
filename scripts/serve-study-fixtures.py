@@ -32,7 +32,6 @@ from alembic.config import Config
 from pydantic import SecretStr
 from sqlalchemy import create_engine, event, func, select, update
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
 ROOT = Path(__file__).resolve().parents[1]
 # Public, synthetic test-account credentials. They are never used with a retained database.
@@ -56,9 +55,9 @@ class FixtureLimiter:
 
 
 with tempfile.TemporaryDirectory(prefix="auvylen-study-fixtures-") as temporary:
-    # A fresh in-memory engine, supplied directly to Alembic. No DATABASE_URL is used.
+    # Concurrent browser requests need independent connections to the same disposable DB.
     engine = create_engine(
-        "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
+        f"sqlite:///{Path(temporary) / 'study.sqlite3'}", connect_args={"check_same_thread": False}
     )
 
     @event.listens_for(engine, "connect")
