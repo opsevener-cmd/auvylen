@@ -171,3 +171,102 @@ comes from separately reviewed documented grants, not the legacy fixture
 receipt, the manifest schema or an account's upload approval. Commercial
 release remains gated separately; a photo-level validation result cannot
 replace the subject-grouped independent holdout required for release.
+
+## Batch supplemental permission worksheets (offline operator workflow)
+
+Use this if the actual depicted subjects and raters still need to confirm the
+new private research use. No new uploads or scoring are needed. The existing
+sample consent, uploader verification, and reference `001` are not substitutes
+for actual permission. The worksheet is **not** a consent form or permission
+record by itself.
+
+Prepare the worksheets on the VPS using the trusted merged checkout and the
+original private draft. Python 3.12 is sufficient; no package, service restart,
+or database migration is needed. If the source revision changed, generate a
+new draft and perform reconciliation again rather than editing the revision.
+
+```sh
+cd /opt/auvylen-b
+umask 077
+# Set REVIEW_DIR to the existing protected directory containing draft.json.
+python3 scripts/legacy-supplement.py prepare \
+  --draft "$REVIEW_DIR/draft.json" --directory "$REVIEW_DIR/supplement"
+```
+
+The command creates a new operator-owned mode-700 directory and mode-600 files.
+Keep them on the trusted host; never send the entire roster to a participant,
+chat, analytics service, or repository. The four files are:
+
+- `portraits.csv`: one row per candidate photo, with immutable private IDs and
+  integrity bindings, plus empty inclusion, subject, and evidence columns.
+- `raters.csv`: one row per rater with empty inclusion and evidence columns.
+- `assignments.csv`: read-only lookup of original photo-to-assignment-to-rater
+  links, without scores. It is not used as an authorization input.
+- `review.json`: empty review fields and the exact original draft digest.
+
+### Collect and reconcile actual confirmations
+
+Arrange an approved supplemental notice with the study operator before
+collecting confirmations. Provide the operator's identity/contact, the specific
+existing materials and intended private development experiment, what training
+and evaluation entail, access and retention/expiry, and the actual process and
+limits for withdrawal. Explain that declining will exclude the material. Do not
+promise public or commercial reuse under this private-only process.
+
+For each actual depicted adult, staff must securely show or identify only the
+photos depicting that individual and obtain their explicit confirmation for the
+specified private reuse. Verify adulthood from documented evidence, image-use
+rights from the relevant rights holder, and link the confirmation to the actual
+selected photo identifiers and bindings. Preserve the actual notice version,
+confirmation record, date, scope, expiry, and any withdrawal limitations in
+private evidence storage. If they decline, cannot be reached, or their consent
+or rights cannot be verified, exclude their photos. A contributor who supplied
+many people's photos cannot confirm on behalf of those people merely because
+they uploaded them.
+
+Similarly, each rater should confirm reuse of their own existing, specifically
+identified ratings for the stated purpose. Keep the actual confirmation and
+scope. The reviewer must check which rated images depict the rater (or have
+another independence conflict) and exclude those assignments. Show each person
+only their own relevant materials, not unrelated portraits, rater IDs or scores.
+Use opaque references to these private records in the worksheet, not identity
+documents, signatures, names or raw permission text.
+
+After collecting and inspecting the actual confirmations:
+
+1. In `portraits.csv`, set every `include` to exactly `yes` or `no`. For
+   each yes, fill all four evidence references and a pseudonymous `subject_key`.
+   The same depicted person must have the same key across photos; different
+   people must have distinct keys even if the uploader is the same.
+2. In `raters.csv`, set every `include` to exactly `yes` or `no` and
+   fill the actual `rating_reuse_reference` for every yes. A yes applies only to
+   assignments covered by the recorded grant. Exclude any non-covered or
+   non-independent assignments using semicolon-separated assignment UUIDs in the
+   photo's `exclude_assignment_ids` column. The original draft, not the lookup
+   CSV, supplies the immutable assignments and binding hashes.
+3. Leave identifiers, binding hashes and photo expiry values unchanged. Keep all
+   original CSV rows, including no rows. Record the real reviewer and review
+   reference in `review.json`, the selected reviewed encoder and encoder review
+   reference, and a timezone-aware `valid_until` later than now but no later than
+   any selected permission or photo expiry. The operator must also track any
+   offline withdrawal and stop use/reconcile anew if it happens.
+
+The assembler filters out declined records and refuses incomplete decisions,
+missing evidence references, altered IDs/bindings, expired review lifetime, and
+selected photos below the source rating floor. It never creates grants. If a
+selected photo falls below the floor, exclude it or obtain further actual
+authorization; do not lower the threshold.
+
+```sh
+python3 scripts/legacy-supplement.py assemble \
+  --draft "$REVIEW_DIR/draft.json" --directory "$REVIEW_DIR/supplement" \
+  --output "$REVIEW_DIR/review-candidate.json"
+```
+
+The resulting file is a **candidate**, not an approved review. The assembler
+cannot independently inspect the referenced underlying evidence or establish the
+depicted subject's identity. The reviewer must verify the final assembled
+selection, actual records and restrictions, record the exact candidate SHA-256
+only after that review, and use the live validation and experiment procedures
+above with the approved file. The assembler reports only aggregate counts and
+does not modify the database, create weights, or enable public scoring.
