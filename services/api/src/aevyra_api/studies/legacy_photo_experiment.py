@@ -51,11 +51,7 @@ class Material:
 def decoded_digest(raw: bytes) -> str:
     """Reject unsupported images and identical decoded photos before fitting."""
     with Image.open(BytesIO(raw), formats=["JPEG", "PNG"]) as image:
-        if (
-            min(image.size) < 224
-            or max(image.size) > 4096
-            or getattr(image, "n_frames", 1) != 1
-        ):
+        if min(image.size) < 224 or max(image.size) > 4096 or getattr(image, "n_frames", 1) != 1:
             raise ValueError("Invalid bounded single-image portrait")
         rgb = ImageOps.exif_transpose(image).convert("RGB")
         return hashlib.sha256(str(rgb.size).encode() + rgb.tobytes()).hexdigest()
