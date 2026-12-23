@@ -14,6 +14,7 @@ import numpy as np
 from aevyra_contracts.studies import STUDY_RATING_MAX
 from aevyra_inference.extractors import BASELINE, DINOV2, create_extractor
 from aevyra_inference.native import Array
+from aevyra_inference.native_grouped_experiment import PROTOCOL, evaluate_grouped
 from aevyra_inference.native_photo_experiment import SEED, evaluate, photo_split
 from aevyra_inference.native_train import features
 from PIL import Image, ImageOps
@@ -37,6 +38,7 @@ from aevyra_api.studies.models import Study
 
 MAX_EXPERIMENT_BYTES = 128 * 1024**2
 MAX_EXPERIMENT_PHOTOS = 300
+PHOTO_PROTOCOL = "photo-random-80-20-v1"
 
 
 @dataclass(frozen=True)
@@ -120,19 +122,40 @@ def live_check(
 
 
 def fit_material(
-    material: Material, encoder: str, encoder_root: Path, *, check_live: Callable[[], None]
+    material: Material,
+    encoder: str,
+    encoder_root: Path,
+    *,
+    check_live: Callable[[], None],
+    protocol: str = PHOTO_PROTOCOL,
 ) -> dict[str, object]:
     # No durable derived data. A fresh live check before extraction, after
     # extraction (before fitting), and before returning metrics fences stale work.
+    if protocol not in (PHOTO_PROTOCOL, PROTOCOL):
+        raise ValueError("Unknown private experiment protocol")
     check_live()
     photo_split(material.digests, seed=SEED)
     extractor = create_extractor(encoder, encoder_root)
     matrix = features(material.payloads, extractor)
     material.payloads.clear()
     check_live()
-    report = evaluate(
-        matrix, material.labels, material.digests, material.subjects, rating_max=STUDY_RATING_MAX
-    )
+    if protocol == PROTOCOL:
+        report = evaluate_grouped(
+            matrix,
+            material.labels,
+            material.digests,
+            material.subjects,
+            rating_max=STUDY_RATING_MAX,
+            check_live=check_live,
+        )
+    else:
+        report = evaluate(
+            matrix,
+            material.labels,
+            material.digests,
+            material.subjects,
+            rating_max=STUDY_RATING_MAX,
+        )
     check_live()
     return report
 
@@ -142,7 +165,11 @@ def run(
     settings: Settings,
     source_title: str,
     review: PrivateReview,
+    *,
+    protocol: str = PHOTO_PROTOCOL,
 ) -> dict[str, object]:
+    if protocol not in (PHOTO_PROTOCOL, PROTOCOL):
+        raise ValueError("Unknown private experiment protocol")
     if not settings.research_mode or settings.public_pilot or not settings.study_collection_enabled:
         raise ValueError("Private study research is unavailable")
     encoder = review.experiment_encoder
@@ -163,6 +190,7 @@ def run(
         encoder,
         settings.private_model_root / "pretrained",
         check_live=lambda: live_check(engine, source_title, review, min_raters=min_raters),
+        protocol=protocol,
     )
     return {
         **report,
@@ -179,13 +207,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-title", required=True)
     parser.add_argument("--review-sha256", required=True)
+    parser.add_argument("--protocol", choices=(PHOTO_PROTOCOL, PROTOCOL), default=PHOTO_PROTOCOL)
     args = parser.parse_args()
     engine = None
     try:
         review = reviewed_manifest(sys.stdin.buffer.read(MAX_REVIEW_BYTES + 1), args.review_sha256)
         settings = Settings()
         engine = build_engine(settings)
-        result = run(engine, settings, args.source_title, review)
+        result = run(engine, settings, args.source_title, review, protocol=args.protocol)
         print(
             json.dumps(
                 {**result, "review_manifest_sha256": args.review_sha256},

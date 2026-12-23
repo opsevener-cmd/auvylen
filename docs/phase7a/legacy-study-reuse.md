@@ -270,3 +270,74 @@ selection, actual records and restrictions, record the exact candidate SHA-256
 only after that review, and use the live validation and experiment procedures
 above with the approved file. The assembler reports only aggregate counts and
 does not modify the database, create weights, or enable public scoring.
+
+## Second-stage subject-grouped development evaluation
+
+The fixed 80/20 result is a useful first measurement, not a release test. In
+the opt-in `subject-grouped-nested-cv-v1` protocol, run the same reviewed
+private inputs and pinned encoder through deterministic, repeated nested CV:
+
+- At least 60 and at most 300 distinct portraits, at least 30 distinct
+  documented depicted-subject keys. Every image of a recorded person stays
+  in the same outer held fold. Exact duplicate images are still refused.
+- Three repetitions of five outer subject-grouped folds. For each outer
+  train partition, select ridge alpha by five **inner** subject-grouped
+  folds on that partition, using the fixed 15-alpha grid (0.01–100,000).
+  Training-only standardization and the original 1–5 rating scale remain.
+- Compare tuned ridge, fixed alpha-100 ridge, and the outer-training mean
+  and median. Each photo has one held-out prediction per repetition. Report
+  per-repetition and mean MAE/RMSE, subject-macro MAE, rank correlation
+  (undefined stays null), and MAE variation across repetitions. The three
+  repetitions are not three independent cohorts; their variation is not
+  a confidence interval. Baseline rank is intentionally not reported.
+- A suggested full-development alpha is determined separately by grouped
+  CV on all development subjects. It is a candidate for a future frozen
+  development refit; its selection score is not an independent accuracy
+  estimate or a fit on holdout data.
+- Current eligibility is rechecked before every outer fold, before and
+  after full-development alpha selection, and before publishing the report.
+  An expired review or changed/withdrawn source aborts without a report.
+  Feature extraction runs once. The matrix, predictions and fits remain
+  in memory; no per-photo output or head/checkpoint is written.
+
+The existing default is unchanged. To opt into nested CV, use the newly built
+reviewed API image in a one-off research container:
+
+```sh
+dc run --rm --no-deps -T api python -m aevyra_api.studies.legacy_photo_experiment \
+  --source-title Test1 --review-sha256 "$PIN" \
+  --protocol subject-grouped-nested-cv-v1 < "$REVIEW_DIR/review-candidate.json"
+```
+
+Use this only with an actual, unexpired review whose scope includes the
+additional private development analysis. The exact reviewed bytes and live
+source revision must still match; if changed, reconcile and review anew. The
+command never broadens the review's private-only scope.
+
+### Remaining public release work (explicitly not implemented here)
+
+- Separately review actual subject, image and rating permissions for model
+  training **and public/commercial use**. The legacy fixture and its current
+  private experiment review do not grant these rights. Do not change scope
+  fields, repurpose the private checkpoint, or edit historical receipts to
+  claim commercial permission.
+- Freeze the development training/selection procedure before opening an
+  independently collected, consented holdout. Aim for at least 30 different
+  adult holdout subjects/photos, with no subject/image overlap with any
+  development data and distinct documented independent human raters as
+  required by the evaluation protocol. The existing native research checkpoint
+  gate requires at least 30 test images and 10 test subjects, improvement
+  over both baselines, Spearman at least 0.3, reviewed cohorts, pose review
+  and lighting/crop/rotation checks. A successful nested CV cannot substitute
+  for an independent holdout or the separate commercial release gate.
+- Implement and audit the distinct authorized development/holdout
+  checkpoint flow, including withdrawal/expiry lineage and revocation.
+  The existing native research registry explicitly disallows commercial
+  execution. The existing photo-check beta is version/provenance-specific
+  to its older CLIP checkpoint and must not be repurposed by fabricating a
+  release review for this DINOv2 model. A new reviewed production adapter,
+  immutable artifact and independent approval are required.
+- Preserve the current photo-quality and own-photo/18+ guards, protect the
+  serving weights, measure VPS latency/memory, and verify a default-off flag
+  and rollback before any approved public deployment. Never expose scores
+  from an unauthorized checkpoint.

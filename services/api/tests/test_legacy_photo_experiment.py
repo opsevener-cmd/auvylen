@@ -47,3 +47,41 @@ def test_live_checks_fence_fit_and_metric_publication(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="source withdrawn"):
         experiment.fit_material(material(), BASELINE, tmp_path, check_live=check_live)
     evaluate.assert_called_once()
+
+
+def test_grouped_protocol_uses_reviewed_material_and_live_fences(tmp_path, monkeypatch):
+    matrix = np.random.default_rng(3).normal(size=(90, 3))
+    chip = Mock(return_value={"experiment": experiment.PROTOCOL, "release_eligible": False})
+    monkeypatch.setattr(experiment, "create_extractor", lambda *_: object())
+    monkeypatch.setattr(experiment, "features", lambda *_: matrix)
+    monkeypatch.setattr(experiment, "evaluate_grouped", chip)
+    ordinary = Mock()
+    monkeypatch.setattr(experiment, "evaluate", ordinary)
+
+    live = Mock()
+    data = material()
+    report = experiment.fit_material(
+        data, BASELINE, tmp_path, check_live=live, protocol=experiment.PROTOCOL
+    )
+    assert report["experiment"] == experiment.PROTOCOL
+    assert not data.payloads
+    assert live.call_count == 3
+    assert chip.call_args.kwargs["check_live"] is live
+    assert chip.call_args.args[0] is matrix
+    assert chip.call_args.args[2] == data.digests
+    assert chip.call_args.args[3] == data.subjects
+    ordinary.assert_not_called()
+
+    live = Mock(side_effect=[None, ValueError("source withdrawn")])
+    with pytest.raises(ValueError, match="source withdrawn"):
+        experiment.fit_material(
+            material(), BASELINE, tmp_path, check_live=live, protocol=experiment.PROTOCOL
+        )
+    assert chip.call_count == 1
+
+
+def test_unknown_protocol_refused_before_access(tmp_path):
+    live = Mock()
+    with pytest.raises(ValueError, match="Unknown private experiment protocol"):
+        experiment.fit_material(material(), BASELINE, tmp_path, check_live=live, protocol="typo")
+    live.assert_not_called()
