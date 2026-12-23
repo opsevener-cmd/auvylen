@@ -154,17 +154,18 @@ def test_legacy_reuse_preflight(commerce):
         assert inventory["source_metadata_candidate_portraits"] == 1
         assert inventory["source_with_sufficient_primary_ratings"] == {
             "portraits": 1,
-            "subjects": 1,
+            "contributor_accounts": 1,
             "primary_ratings": 3,
             "unique_raters": 3,
         }
         assert inventory["target_matching_contributor_portraits"] == 0
         assert inventory["commercial_clearance"] is False
+        assert inventory["depicted_subject_identity_verified"] is False
         report = preflight(session, source, target, min_raters=3)
         assert report["target_matching_contributor_portraits"] == 1
         assert report["target_membership_and_rating_candidates"] == {
             "portraits": 0,
-            "subjects": 0,
+            "contributor_accounts": 0,
             "primary_ratings": 0,
             "unique_raters": 0,
         }
@@ -180,7 +181,7 @@ def test_legacy_reuse_preflight(commerce):
         matched = preflight(session, source, target, min_raters=3)
         assert matched["target_membership_and_rating_candidates"] == {
             "portraits": 1,
-            "subjects": 1,
+            "contributor_accounts": 1,
             "primary_ratings": 3,
             "unique_raters": 3,
         }
