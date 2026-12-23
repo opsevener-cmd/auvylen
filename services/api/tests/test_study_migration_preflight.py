@@ -1,12 +1,19 @@
 """Generated database records only: no photo bytes or actual participants."""
 
+import hashlib
+import json
 from datetime import timedelta
 from uuid import uuid4
 
 import pytest
 from aevyra_api.commercial.models import now
 from aevyra_api.credits.models import User
-from aevyra_api.studies.migration_preflight import preflight
+from aevyra_api.studies.migration_preflight import (
+    draft_authorization,
+    preflight,
+    reviewed_manifest,
+    validate_authorization,
+)
 from aevyra_api.studies.models import (
     Assignment,
     ConsentVersion,
@@ -194,11 +201,72 @@ def test_legacy_reuse_preflight(commerce):
             ]
             == 0
         )
+        # Multiple genuinely distinct depicted subjects may share one uploader account.
+        other = photo()
+        for rater in raters[:3]:
+            rate(rater, other)
+        draft = draft_authorization(session, source, min_raters=3)
+        assert len(draft["portraits"]) == 2
+        assert len(draft["raters"]) == 3
+        assert {row["subject_key"] for row in draft["portraits"]} == {""}
+        assert len({row["contributor_account_id"] for row in draft["portraits"]}) == 1
+        draft_bytes = json.dumps(draft).encode()
+        with pytest.raises(ValueError):
+            reviewed_manifest(draft_bytes, hashlib.sha256(draft_bytes).hexdigest())
+
+        # Fixture-only documentation references, not real authorization records.
+        draft.update(
+            reviewer="Fixture operator",
+            review_reference="fixture-review",
+            valid_until=(now() + timedelta(hours=1)).isoformat(),
+        )
+        for i, row in enumerate(draft["portraits"]):
+            row.update(
+                subject_key=f"fixture-subject-{i}",
+                subject_release_reference=f"fixture-release-{i}",
+                adult_verification_reference=f"fixture-adult-{i}",
+                image_use_rights_reference=f"fixture-image-rights-{i}",
+                independent_rating_review_reference=f"fixture-rating-independence-{i}",
+            )
+        for grant in draft["raters"]:
+            grant["rating_reuse_reference"] = "fixture-rater-consent"
+        reviewed_bytes = json.dumps(draft).encode()
+        pin = hashlib.sha256(reviewed_bytes).hexdigest()
+        with pytest.raises(ValueError, match="digest mismatch"):
+            reviewed_manifest(reviewed_bytes, "0" * 64)
+        review = reviewed_manifest(reviewed_bytes, pin)
+        result = validate_authorization(session, source, review, min_raters=3)
+        assert result["matched_portraits"] == 2
+        assert result["declared_depicted_subjects"] == 2
+        assert result["matched_primary_ratings"] == 6
+        assert result["matched_rater_accounts"] == 3
+        assert result["commercial_clearance"] is False
+        assert result["training_materialized"] is False
+
+        # A stale review cannot be reused, and a changed assignment cannot be relinked.
+        stale = review.model_copy(update={"source_revision": source.revision + 1})
+        with pytest.raises(ValueError, match="Source revision"):
+            validate_authorization(session, source, stale, min_raters=3)
+        first = review.portraits[0]
+        altered = first.ratings[0].model_copy(update={"binding_sha256": "0" * 64})
+        photo_with_altered_vote = first.model_copy(
+            update={"ratings": [altered, *first.ratings[1:]]}
+        )
+        invalid = review.model_copy(
+            update={"portraits": [photo_with_altered_vote, *review.portraits[1:]]}
+        )
+        with pytest.raises(ValueError, match="Rating missing"):
+            validate_authorization(session, source, invalid, min_raters=3)
+        no_grant = review.model_copy(update={"raters": review.raters[1:]})
+        with pytest.raises(ValueError, match="Rating missing"):
+            validate_authorization(session, source, no_grant, min_raters=3)
         contributor.active = False
         session.flush()
         assert preflight(session, source, min_raters=3)["source_metadata_candidate_portraits"] == 0
+        with pytest.raises(ValueError, match="Portrait missing"):
+            validate_authorization(session, source, review, min_raters=3)
         fixture_target = study(True)
         with pytest.raises(ValueError, match="distinct, unsealed real"):
             preflight(session, source, fixture_target, min_raters=3)
-        assert session.scalar(select(func.count()).select_from(Photo)) == 3
+        assert session.scalar(select(func.count()).select_from(Photo)) == 4
         assert source.fixture_only is True

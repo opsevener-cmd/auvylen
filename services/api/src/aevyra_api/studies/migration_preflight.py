@@ -1,16 +1,29 @@
-"""Operator-only, count-only legacy study reuse preflight; never an authorization."""
+"""Operator-only legacy study inventory and private review binding; no data mutation."""
 
 import argparse
+import hashlib
 import json
+import sys
 from collections import defaultdict
+from dataclasses import dataclass
+from typing import Annotated, Literal
 from uuid import UUID
 
 from aevyra_contracts.studies import STUDY_RATING_MAX
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+)
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from aevyra_api.commercial.models import now
 from aevyra_api.config import Settings
+from aevyra_api.credits.codes import aware
 from aevyra_api.credits.models import User
 from aevyra_api.database import build_engine
 from aevyra_api.entitlements import is_owner
@@ -96,36 +109,28 @@ def target_members(session: Session, target: Study) -> set[tuple[UUID, str]]:
     }
 
 
-def preflight(
-    session: Session, source: Study, target: Study | None = None, *, min_raters: int = 5
-) -> dict[str, object]:
-    """Metadata candidates only, not a transferable or commercially cleared dataset."""
-    if not 3 <= min_raters <= 30:
-        raise ValueError("Minimum raters must be 3–30")
+@dataclass(frozen=True)
+class CandidateInventory:
+    total_portraits: int
+    external_portraits: int
+    photos: dict[UUID, Photo]
+    contributors: dict[UUID, UUID]
+    ratings: dict[UUID, dict[UUID, Assignment]]
+
+
+def source_candidates(session: Session, source: Study) -> CandidateInventory:
+    """Metadata only; never treats the uploader as the depicted person."""
     if (
         not is_owner(session.get(User, source.owner_id))
         or source.partition != "development"
         or not source.fixture_only
     ):
         raise ValueError("Source must be an Owner fixture development study")
-    matching: set[tuple[UUID, str]] = set()
-    if target is not None:
-        if (
-            source.id == target.id
-            or source.owner_id != target.owner_id
-            or target.fixture_only
-            or target.partition != "development"
-            or target.status not in {"OPEN", "PAUSED"}
-            or target.sealed_at is not None
-        ):
-            raise ValueError("Target must be a distinct, unsealed real development study")
-        matching = target_members(session, target)
-
     valid = members(session, source)
     accepted = receipts(session, source)
     photos = list(session.scalars(select(Photo).where(Photo.study_id == source.id)))
     source_photos: dict[UUID, UUID] = {}
-    target_photos: set[UUID] = set()
+    candidate_photos: dict[UUID, Photo] = {}
     checked_at = now()
     external_count = 0
     # Query expiry in SQL to avoid comparing naive SQLite timestamps to aware timestamps.
@@ -156,11 +161,9 @@ def preflight(
         ):
             continue
         source_photos[photo.id] = member.person_id
-        if (member.person_id, "contributor") in matching:
-            target_photos.add(photo.id)
+        candidate_photos[photo.id] = photo
 
-    source_votes: dict[UUID, set[UUID]] = defaultdict(set)
-    target_votes: dict[UUID, set[UUID]] = defaultdict(set)
+    source_votes: dict[UUID, dict[UUID, Assignment]] = defaultdict(dict)
     for vote in session.scalars(
         select(Assignment).where(
             Assignment.study_id == source.id,
@@ -179,9 +182,45 @@ def preflight(
             or (rater.id, vote.consent_id) not in accepted
         ):
             continue
-        source_votes[vote.photo_id].add(rater.person_id)
-        if vote.photo_id in target_photos and (rater.person_id, "rater") in matching:
-            target_votes[vote.photo_id].add(rater.person_id)
+        source_votes[vote.photo_id][rater.person_id] = vote
+
+    return CandidateInventory(
+        len(photos), external_count, candidate_photos, source_photos, source_votes
+    )
+
+
+def preflight(
+    session: Session, source: Study, target: Study | None = None, *, min_raters: int = 5
+) -> dict[str, object]:
+    """Metadata candidates only, not a transferable or commercially cleared dataset."""
+    if not 3 <= min_raters <= 30:
+        raise ValueError("Minimum raters must be 3–30")
+    inventory = source_candidates(session, source)
+    matching: set[tuple[UUID, str]] = set()
+    if target is not None:
+        if (
+            source.id == target.id
+            or source.owner_id != target.owner_id
+            or target.fixture_only
+            or target.partition != "development"
+            or target.status not in {"OPEN", "PAUSED"}
+            or target.sealed_at is not None
+        ):
+            raise ValueError("Target must be a distinct, unsealed real development study")
+        matching = target_members(session, target)
+
+    source_photos = inventory.contributors
+    source_votes = {photo: set(raters) for photo, raters in inventory.ratings.items()}
+    target_photos = {
+        photo
+        for photo, contributor in source_photos.items()
+        if (contributor, "contributor") in matching
+    }
+    target_votes = {
+        photo: {rater for rater in raters if (rater, "rater") in matching}
+        for photo, raters in source_votes.items()
+        if photo in target_photos
+    }
 
     def totals(votes: dict[UUID, set[UUID]]) -> dict[str, int]:
         qualified = {photo: raters for photo, raters in votes.items() if len(raters) >= min_raters}
@@ -199,8 +238,8 @@ def preflight(
         "source_revision": source.revision,
         "target_revision": target.revision if target is not None else None,
         "minimum_independent_raters": min_raters,
-        "source_portraits": len(photos),
-        "excluded_external_portraits": external_count,
+        "source_portraits": inventory.total_portraits,
+        "excluded_external_portraits": inventory.external_portraits,
         "source_metadata_candidate_portraits": len(source_photos),
         "source_with_sufficient_primary_ratings": totals(source_votes),
         "target_matching_contributor_portraits": len(target_photos),
@@ -208,21 +247,247 @@ def preflight(
     }
 
 
+# The review file remains private to the operator. It is not a new consent receipt.
+REVIEW_FORMAT = "auvylen-legacy-private-review-v1"
+REVIEW_SCOPE = "private_development_photo_experiment"
+MAX_REVIEW_BYTES = 8 * 1024**2
+
+
+def reference(value: str) -> str:
+    if UNFILLED_PLACEHOLDER.search(value) or any(ord(c) < 32 for c in value):
+        raise ValueError("Incomplete or invalid private evidence reference")
+    return value
+
+
+EvidenceRef = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
+    AfterValidator(reference),
+]
+Digest = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
+SubjectKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,80}$")]
+
+
+class PrivateRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class RatingLink(PrivateRecord):
+    assignment_id: UUID
+    rater_account_id: UUID
+    binding_sha256: Digest
+
+
+class PortraitLink(PrivateRecord):
+    photo_id: UUID
+    contributor_account_id: UUID
+    binding_sha256: Digest
+    source_expires_at: AwareDatetime
+    subject_key: SubjectKey
+    subject_release_reference: EvidenceRef
+    adult_verification_reference: EvidenceRef
+    image_use_rights_reference: EvidenceRef
+    independent_rating_review_reference: EvidenceRef
+    ratings: list[RatingLink] = Field(min_length=3, max_length=1000)
+
+
+class RaterGrant(PrivateRecord):
+    rater_account_id: UUID
+    rating_reuse_reference: EvidenceRef
+
+
+class PrivateReview(PrivateRecord):
+    format: Literal["auvylen-legacy-private-review-v1"]
+    scope: Literal["private_development_photo_experiment"]
+    source_id: UUID
+    source_revision: int = Field(ge=0)
+    minimum_raters: int = Field(ge=3, le=30)
+    reviewer: EvidenceRef
+    review_reference: EvidenceRef
+    valid_until: AwareDatetime
+    portraits: list[PortraitLink] = Field(min_length=1, max_length=3000)
+    raters: list[RaterGrant] = Field(min_length=3, max_length=3000)
+
+
+def binding(*values: object) -> str:
+    return hashlib.sha256(
+        json.dumps([str(value) for value in values], separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def photo_binding(photo: Photo) -> str:
+    return binding(
+        photo.id,
+        photo.artifact_id,
+        photo.sha256,
+        photo.artifact_sha256,
+        photo.member_id,
+        photo.consent_id,
+        aware(photo.expires_at).isoformat(),
+    )
+
+
+def vote_binding(vote: Assignment) -> str:
+    return binding(vote.id, vote.photo_id, vote.member_id, vote.consent_id, vote.score)
+
+
+def draft_authorization(session: Session, source: Study, *, min_raters: int) -> dict[str, object]:
+    """Generate private identifiers and empty evidence fields, never synthetic grants."""
+    if not 3 <= min_raters <= 30:
+        raise ValueError("Minimum raters must be 3–30")
+    inventory = source_candidates(session, source)
+    portraits = []
+    raters: set[UUID] = set()
+    for photo_id, votes in sorted(inventory.ratings.items()):
+        if len(votes) < min_raters:
+            continue
+        raters.update(votes)
+        portraits.append(
+            {
+                "photo_id": str(photo_id),
+                "contributor_account_id": str(inventory.contributors[photo_id]),
+                "binding_sha256": photo_binding(inventory.photos[photo_id]),
+                "source_expires_at": aware(inventory.photos[photo_id].expires_at).isoformat(),
+                "subject_key": "",
+                "subject_release_reference": "",
+                "adult_verification_reference": "",
+                "image_use_rights_reference": "",
+                "independent_rating_review_reference": "",
+                "ratings": [
+                    {
+                        "assignment_id": str(vote.id),
+                        "rater_account_id": str(rater),
+                        "binding_sha256": vote_binding(vote),
+                    }
+                    for rater, vote in sorted(votes.items())
+                ],
+            }
+        )
+    if not portraits:
+        raise ValueError("No eligible legacy candidates")
+    return {
+        "format": REVIEW_FORMAT,
+        "scope": REVIEW_SCOPE,
+        "source_id": str(source.id),
+        "source_revision": source.revision,
+        "minimum_raters": min_raters,
+        "reviewer": "",
+        "review_reference": "",
+        "valid_until": "",
+        "portraits": portraits,
+        "raters": [
+            {"rater_account_id": str(rater), "rating_reuse_reference": ""}
+            for rater in sorted(raters)
+        ],
+    }
+
+
+def reviewed_manifest(raw: bytes, expected_sha256: str) -> PrivateReview:
+    if len(raw) > MAX_REVIEW_BYTES or hashlib.sha256(raw).hexdigest() != expected_sha256:
+        raise ValueError("Private review digest mismatch or size limit exceeded")
+    return PrivateReview.model_validate_json(raw)
+
+
+def validate_authorization(
+    session: Session, source: Study, review: PrivateReview, *, min_raters: int
+) -> dict[str, object]:
+    """Bind a separately reviewed private roster to live records; not permission proof."""
+    if (
+        source.id != review.source_id
+        or source.revision != review.source_revision
+        or min_raters != review.minimum_raters
+        or review.valid_until <= now()
+    ):
+        raise ValueError("Source revision, review lifetime or rating floor changed")
+    inventory = source_candidates(session, source)
+    grants = {grant.rater_account_id for grant in review.raters}
+    if len(grants) != len(review.raters):
+        raise ValueError("Duplicate rater grant")
+    photo_ids: set[UUID] = set()
+    assignment_ids: set[UUID] = set()
+    used_raters: set[UUID] = set()
+    for item in review.portraits:
+        photo = inventory.photos.get(item.photo_id)
+        if (
+            item.photo_id in photo_ids
+            or photo is None
+            or item.contributor_account_id != inventory.contributors[photo.id]
+            or item.binding_sha256 != photo_binding(photo)
+            or item.source_expires_at != aware(photo.expires_at)
+            or review.valid_until > aware(photo.expires_at)
+            or len(item.ratings) < min_raters
+        ):
+            raise ValueError("Portrait missing, expired, changed or below rating floor")
+        photo_ids.add(photo.id)
+        votes = inventory.ratings.get(photo.id, {})
+        photo_raters: set[UUID] = set()
+        for link in item.ratings:
+            vote = votes.get(link.rater_account_id)
+            if (
+                vote is None
+                or link.rater_account_id in photo_raters
+                or link.rater_account_id not in grants
+                or link.assignment_id in assignment_ids
+                or link.assignment_id != vote.id
+                or link.binding_sha256 != vote_binding(vote)
+            ):
+                raise ValueError("Rating missing, duplicate, changed or without a grant")
+            photo_raters.add(link.rater_account_id)
+            assignment_ids.add(link.assignment_id)
+        used_raters.update(photo_raters)
+    if grants != used_raters:
+        raise ValueError("Rater grants must correspond exactly to selected ratings")
+    return {
+        "status": "review_manifest_matched",
+        "source_revision": source.revision,
+        "matched_portraits": len(photo_ids),
+        "declared_depicted_subjects": len({row.subject_key for row in review.portraits}),
+        "matched_primary_ratings": len(assignment_ids),
+        "matched_rater_accounts": len(used_raters),
+        "commercial_clearance": False,
+        "training_materialized": False,
+        "independent_permission_evidence_verified_by_code": False,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-title", required=True)
-    parser.add_argument("--target-title")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--target-title")
+    mode.add_argument("--draft-authorization", action="store_true")
+    mode.add_argument("--validate-authorization-sha256")
     args = parser.parse_args()
     settings = Settings()
     engine = build_engine(settings)
     try:
+        review = None
+        if args.validate_authorization_sha256:
+            review = reviewed_manifest(
+                sys.stdin.buffer.read(MAX_REVIEW_BYTES + 1), args.validate_authorization_sha256
+            )
+        if args.draft_authorization and sys.stdout.isatty():
+            raise ValueError("Redirect the private authorization draft into a protected file")
         # One consistent PostgreSQL snapshot, enforced read-only at the database.
         with Session(engine, autoflush=False) as session, session.begin():
             session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
             source = find_study(session, args.source_title)
-            target = find_study(session, args.target_title) if args.target_title else None
-            report = preflight(session, source, target, min_raters=settings.study_export_min_raters)
-        print(json.dumps(report, sort_keys=True))
+            min_raters = settings.study_export_min_raters
+            if args.draft_authorization:
+                report = draft_authorization(session, source, min_raters=min_raters)
+            elif review is not None:
+                report = validate_authorization(session, source, review, min_raters=min_raters)
+            else:
+                target = find_study(session, args.target_title) if args.target_title else None
+                report = preflight(session, source, target, min_raters=min_raters)
+        encoded = json.dumps(report, sort_keys=True, indent=2 if args.draft_authorization else None)
+        if len(encoded.encode()) > MAX_REVIEW_BYTES:
+            raise ValueError("Private manifest exceeds size limit")
+        print(encoded)
+    except (ValueError, OSError) as exc:
+        # Validation errors may contain private evidence or identifiers. Do not echo inputs.
+        print(f"Legacy reuse refused: {type(exc).__name__}", file=sys.stderr)
+        raise SystemExit(1) from None
     finally:
         engine.dispose()
 
