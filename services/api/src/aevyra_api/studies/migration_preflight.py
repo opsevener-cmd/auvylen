@@ -66,7 +66,7 @@ def receipts(session: Session, study: Study) -> set[tuple[UUID, UUID]]:
             .join(Member, Member.id == Receipt.member_id)
             .join(ConsentVersion, ConsentVersion.id == Receipt.consent_id)
             .where(Member.study_id == study.id, ConsentVersion.study_id == study.id)
-        ).tuples()
+        )
     }
 
 
@@ -169,13 +169,13 @@ def preflight(
             Assignment.score.between(1, STUDY_RATING_MAX),
         )
     ):
-        subject = source_photos.get(vote.photo_id)
+        contributor = source_photos.get(vote.photo_id)
         rater = valid.get(vote.member_id)
         if (
-            subject is None
+            contributor is None
             or rater is None
             or rater.role != "rater"
-            or subject == rater.person_id
+            or contributor == rater.person_id
             or (rater.id, vote.consent_id) not in accepted
         ):
             continue
@@ -187,7 +187,7 @@ def preflight(
         qualified = {photo: raters for photo, raters in votes.items() if len(raters) >= min_raters}
         return {
             "portraits": len(qualified),
-            "subjects": len({source_photos[photo] for photo in qualified}),
+            "contributor_accounts": len({source_photos[photo] for photo in qualified}),
             "primary_ratings": sum(map(len, qualified.values())),
             "unique_raters": len({rater for raters in qualified.values() for rater in raters}),
         }
@@ -195,6 +195,7 @@ def preflight(
     return {
         "status": "preflight_only",
         "commercial_clearance": False,
+        "depicted_subject_identity_verified": False,
         "source_revision": source.revision,
         "target_revision": target.revision if target is not None else None,
         "minimum_independent_raters": min_raters,

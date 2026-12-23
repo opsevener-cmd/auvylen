@@ -26,10 +26,13 @@ operator console, not an HTTP endpoint.
 The source count includes existing participant photos with a stored artifact,
 unexpired approval, verified active contributor and matching historical receipt.
 Primary scores must be saved, non-repeat, on the current 1–5 scale, from distinct
-verified active raters with a receipt; self-ratings are excluded. External
+verified active raters with a receipt; ratings from the recorded uploader are excluded. External
 portraits, external human scores and AI scores cannot contribute. The configured
-minimum independent rater count applies. A target match additionally requires
-the same person/role in the real study and a receipt for its current complete
+minimum distinct recorded rater count applies. The report uses
+`contributor_accounts` (formerly misleadingly named `subjects`) for uploader
+identities, not depicted people. `depicted_subject_identity_verified` is false:
+these metadata checks cannot establish whether a rater is the depicted person. A target match additionally requires
+the same account/role in the real study and a receipt for its current complete
 consent version. Renewed consent versions invalidate old matches.
 
 All counts are metadata-only candidates. They do not attest the existence or
