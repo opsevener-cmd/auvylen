@@ -196,8 +196,8 @@ def test_legacy_reuse_preflight(commerce):
         contributor.active = False
         session.flush()
         assert preflight(session, source, min_raters=3)["source_metadata_candidate_portraits"] == 0
-        target.fixture_only = True
+        fixture_target = study(True)
         with pytest.raises(ValueError, match="distinct, unsealed real"):
-            preflight(session, source, target, min_raters=3)
+            preflight(session, source, fixture_target, min_raters=3)
         assert session.scalar(select(func.count()).select_from(Photo)) == 3
         assert source.fixture_only is True
