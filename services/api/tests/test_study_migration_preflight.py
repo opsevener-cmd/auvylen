@@ -3,11 +3,14 @@
 import hashlib
 import json
 from datetime import timedelta
+from io import BytesIO
 from uuid import uuid4
 
 import pytest
 from aevyra_api.commercial.models import now
 from aevyra_api.credits.models import User
+from aevyra_api.research.storage import PrivateArtifactStore
+from aevyra_api.studies.legacy_photo_experiment import read_material
 from aevyra_api.studies.migration_preflight import (
     draft_authorization,
     preflight,
@@ -23,10 +26,13 @@ from aevyra_api.studies.models import (
     Receipt,
     Study,
 )
+from PIL import Image
 from sqlalchemy import func, select
 
 
-def test_legacy_reuse_preflight(commerce):
+def test_legacy_reuse_preflight(commerce, tmp_path):
+    store = PrivateArtifactStore(tmp_path / "generated-study-images")
+    image_number = 0
     with commerce.sessions.begin() as session:
 
         def add(row):
@@ -105,6 +111,11 @@ def test_legacy_reuse_preflight(commerce):
         member(target, subject, "contributor", current)
 
         def photo(*, external=False, expired=False):
+            nonlocal image_number
+            image_number += 1
+            output = BytesIO()
+            Image.new("RGB", (224, 224), (image_number, 120, 190)).save(output, "PNG")
+            artifact_id, artifact_sha256 = store.put(source.id, output.getvalue())
             return add(
                 Photo(
                     study_id=source.id,
@@ -112,9 +123,9 @@ def test_legacy_reuse_preflight(commerce):
                     consent_id=None if external else old.id,
                     source_type="external_dataset" if external else "participant",
                     request_key=str(uuid4()),
-                    artifact_id=uuid4(),
+                    artifact_id=artifact_id,
                     sha256=uuid4().hex,
-                    artifact_sha256=uuid4().hex,
+                    artifact_sha256=artifact_sha256,
                     review="APPROVED",
                     pose="FRONT",
                     lighting="EVEN",
@@ -242,6 +253,20 @@ def test_legacy_reuse_preflight(commerce):
         assert result["matched_rater_accounts"] == 3
         assert result["commercial_clearance"] is False
         assert result["training_materialized"] is False
+        # Materialization reads only the exact selected artifacts and the actual
+        # existing primary rating values; it creates no new artifact or export.
+        material = read_material(session, source, review, store, min_raters=3)
+        assert len(material.payloads) == 2
+        assert material.ratings == 6
+        assert list(material.labels) == [4.0, 4.0]
+        assert set(material.subjects) == {"fixture-subject-0", "fixture-subject-1"}
+        assert len(set(material.digests)) == 2
+        artifact_path = store.root / str(source.id) / str(portrait.artifact_id)
+        original = artifact_path.read_bytes()
+        artifact_path.write_bytes(original + b"changed")
+        with pytest.raises(ValueError, match="artifact integrity failure"):
+            read_material(session, source, review, store, min_raters=3)
+        artifact_path.write_bytes(original)
 
         # A stale review cannot be reused, and a changed assignment cannot be relinked.
         stale = review.model_copy(update={"source_revision": source.revision + 1})
