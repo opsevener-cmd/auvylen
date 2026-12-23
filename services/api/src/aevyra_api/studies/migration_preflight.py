@@ -220,9 +220,7 @@ def main() -> None:
             session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
             source = find_study(session, args.source_title)
             target = find_study(session, args.target_title) if args.target_title else None
-            report = preflight(
-                session, source, target, min_raters=settings.study_export_min_raters
-            )
+            report = preflight(session, source, target, min_raters=settings.study_export_min_raters)
         print(json.dumps(report, sort_keys=True))
     finally:
         engine.dispose()
