@@ -305,6 +305,8 @@ class PrivateReview(PrivateRecord):
     reviewer: EvidenceRef
     review_reference: EvidenceRef
     valid_until: AwareDatetime
+    experiment_encoder: str | None = None
+    encoder_review_reference: EvidenceRef | None = None
     portraits: list[PortraitLink] = Field(min_length=1, max_length=3000)
     raters: list[RaterGrant] = Field(min_length=3, max_length=3000)
 
@@ -374,6 +376,8 @@ def draft_authorization(session: Session, source: Study, *, min_raters: int) -> 
         "reviewer": "",
         "review_reference": "",
         "valid_until": "",
+        "experiment_encoder": None,
+        "encoder_review_reference": None,
         "portraits": portraits,
         "raters": [
             {"rater_account_id": str(rater), "rating_reuse_reference": ""}
@@ -399,6 +403,8 @@ def validate_authorization(
         or review.valid_until <= now()
     ):
         raise ValueError("Source revision, review lifetime or rating floor changed")
+    if (review.experiment_encoder is None) != (review.encoder_review_reference is None):
+        raise ValueError("Incomplete experiment encoder review")
     inventory = source_candidates(session, source)
     grants = {grant.rater_account_id for grant in review.raters}
     if len(grants) != len(review.raters):

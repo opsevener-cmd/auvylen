@@ -122,3 +122,52 @@ photos, generates no training snapshot, and cannot enable a model. The next
 materialization stage must repeat these live checks, verify stored photo
 bytes and preserve withdrawal/expiry lineage before the research experiment
 runs.
+
+## Run the private V2 experiment in place
+
+Once the roster's actual subject, image and rating permissions have been
+independently reviewed, the legacy research runner can use the selected images and
+their original primary ratings directly, **without reuploading, copying to a
+training directory, exporting a dataset, or rewriting a historical receipt**.
+
+Before the reviewer records the digest of `reviewed.json`, also enter the
+`experiment_encoder` identifier and the corresponding private
+`encoder_review_reference`. Both are initially null in the latest draft and
+must be present for execution. For an already generated older draft, these two
+fields can be added before the actual review. The allowed options are the
+existing pinned DINOv2 extractor `dinov2-vits14-onnx-v1` or the existing
+handcrafted baseline identified in the extractor registry. The documented
+review must cover the selected encoder and intended private experiment;
+the code verifies the installed pinned model bytes, not offline permission
+documents. Do not run on real input if that evidence is incomplete.
+
+Use the reviewed release's API image in a one-off research container during a
+low-traffic period. The default storage path is the existing private
+`study-development` volume. The encoder is loaded from the private
+`models/pretrained` directory; no model is downloaded automatically.
+
+```sh
+# PIN is the exact SHA-256 recorded by the actual reviewer, not an invented approval.
+dc run --rm --no-deps -T api python -m aevyra_api.studies.legacy_photo_experiment \
+  --source-title Test1 --review-sha256 "$PIN" < "$REVIEW_DIR/reviewed.json"
+```
+
+The operator supplies the private reviewed roster via stdin so evidence
+references are not command-line arguments. The runner refuses stale source
+revisions, expired or withdrawn photos or ratings, changed artifact and
+assignment bindings, digest mismatch, duplicate decoded images, missing
+files and inputs outside 60–300 photos or the 128 MiB encoded-image budget.
+It uses the original selected primary-vote mean on the 1–5 scale. It performs
+the fixed-seed 80/20 photo-level experiment in memory and checks current
+eligibility before extraction, before fitting and before returning the aggregate
+report. No transaction is held during feature extraction or training.
+A concurrent source withdrawal or revision change suppresses the report when
+detected. No weights, individual predictions, private media or training
+snapshot are written.
+
+This is **not a public model or independent release evaluation**. The
+original source fixture status stays immutable. The actual research permission
+comes from separately reviewed documented grants, not the legacy fixture
+receipt, the manifest schema or an account's upload approval. Commercial
+release remains gated separately; a photo-level validation result cannot
+replace the subject-grouped independent holdout required for release.
