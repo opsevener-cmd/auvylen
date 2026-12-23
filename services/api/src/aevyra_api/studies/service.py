@@ -11,9 +11,12 @@ from typing import Literal, cast
 from uuid import UUID, uuid4
 
 from aevyra_contracts.studies import (
+    HOLDOUT_MIN_RATERS,
+    HOLDOUT_TARGET_SUBJECTS,
     AssignmentView,
     ConsentPublish,
     ConsentView,
+    HoldoutProgress,
     MemberReview,
     MemberView,
     PhotoReview,
@@ -444,13 +447,17 @@ class Studies:
             else:
                 from aevyra_api.studies.exports import eligible
 
-                eligible_rows = eligible(
-                    session, study, min_raters=self.settings.study_export_min_raters
-                )
+                eligible_rows = eligible(session, study, min_raters=self.holdout_min_raters(study))
                 rows = [p for p, _ in eligible_rows]
                 ratings = [a for _, votes in eligible_rows for a in votes]
                 if not rows or not ratings:
                     raise DomainError("study_no_eligible_data", 409)
+                # A seal is permanent, so a real holdout must first reach the campaign floor.
+                if (
+                    not study.fixture_only
+                    and len({p.member_id for p in rows}) < HOLDOUT_TARGET_SUBJECTS
+                ):
+                    raise DomainError("study_holdout_incomplete", 409)
                 # Only the digest is returned; no holdout labels/identities leave custody.
                 snapshot = {
                     "study": str(study.id),
@@ -497,6 +504,70 @@ class Studies:
                 return digest
             self.invalidate(session, study, "state_changed")
             return None
+
+    def holdout_min_raters(self, study: Study) -> int:
+        """Real holdouts need five ratings even if the operator lowered the export minimum."""
+        minimum = self.settings.study_export_min_raters
+        return minimum if study.fixture_only else max(minimum, HOLDOUT_MIN_RATERS)
+
+    def holdout_progress(self, session: Session, study: Study) -> HoldoutProgress:
+        """Aggregate counts for the Owner and custodian; the same eligibility rule as sealing."""
+        from aevyra_api.studies.exports import eligible
+
+        need = self.holdout_min_raters(study)
+        members = list(
+            session.scalars(
+                select(Member).where(Member.study_id == study.id, Member.active.is_(True))
+            )
+        )
+        people = [m for m in members if m.role != "custodian"]
+        verified = {
+            role: {m.id for m in people if m.role == role and m.approved}
+            for role in ("contributor", "rater")
+        }
+        photos = list(
+            session.scalars(
+                select(Photo).where(
+                    Photo.study_id == study.id,
+                    Photo.review.in_(["PENDING", "APPROVED"]),
+                    Photo.expires_at > now(),
+                    Photo.member_id.in_([m.id for m in people]),
+                )
+            )
+        )
+        approved = [
+            p for p in photos if p.review == "APPROVED" and p.member_id in verified["contributor"]
+        ]
+        votes: dict[UUID, int] = dict(
+            session.execute(
+                select(Assignment.photo_id, func.count())
+                .where(
+                    Assignment.study_id == study.id,
+                    Assignment.status == "SAVED",
+                    Assignment.repeat.is_(False),
+                    Assignment.member_id.in_(verified["rater"]),
+                )
+                .group_by(Assignment.photo_id)
+            ).all()
+        )
+        complete = [p for p, _ in eligible(session, study, min_raters=need)]
+        custodian = session.get(User, study.custodian_id) if study.custodian_id else None
+        return HoldoutProgress(
+            target_subjects=HOLDOUT_TARGET_SUBJECTS,
+            target_ratings=need,
+            custodian_ready=custodian is not None and self.manages(session, study, custodian),
+            members_waiting=sum(not m.approved for m in people),
+            verified_contributors=len(verified["contributor"]),
+            verified_raters=len(verified["rater"]),
+            portraits_waiting=sum(p.review == "PENDING" for p in photos),
+            portraits_approved=len(approved),
+            subjects_with_portrait=len({p.member_id for p in approved}),
+            portraits_complete=len(complete),
+            subjects_complete=len({p.member_id for p in complete}),
+            ratings_missing=sum(max(0, need - votes.get(p.id, 0)) for p in approved),
+            seal_broken=study.sealed_at is not None and study.seal_sha256 is None,
+            earliest_expiry=min((aware(p.expires_at) for p in approved), default=None),
+        )
 
     def enrollable(self, study: Study) -> bool:
         """Open enrollment: anyone signed in may read and join an OPEN study's consent."""
@@ -555,6 +626,12 @@ class Studies:
                 study.partition != "holdout" or study.custodian_id != user.id
             ):
                 raise DomainError("study_custody_required", 403)
+            if body.role != "custodian" and study.partition == "holdout":
+                # Custodians verify participants, so they cannot also be one.
+                if study.custodian_id == user.id:
+                    raise DomainError("study_custodian_role", 409)
+                if not body.independence_confirmed:
+                    raise DomainError("study_independence_required", 422)
             person = self.person(session, user.id)
             if person and person.partition != study.partition:
                 raise DomainError("study_partition_locked", 409)
@@ -606,7 +683,16 @@ class Studies:
                     user.id,
                     study.id,
                     "study.consent_accepted",
-                    {"member": str(item.id), "consent": consent.sha256, "role": body.role},
+                    {
+                        "member": str(item.id),
+                        "consent": consent.sha256,
+                        "role": body.role,
+                        **(
+                            {"independence_confirmed": True}
+                            if study.partition == "holdout" and body.role != "custodian"
+                            else {}
+                        ),
+                    },
                 )
             return item.id
 
@@ -647,6 +733,7 @@ class Studies:
                 role=m.role,
                 approved=m.approved,
                 active=m.active,
+                consent_current=consent is not None and m.consent_id == consent.id,
                 verification_reference=m.verification_reference if manages else None,
             )
 
@@ -689,6 +776,10 @@ class Studies:
             retention_days=study.retention_days,
             can_manage=manages,
             can_administer=admin,
+            is_custodian=study.custodian_id == user.id,
+            holdout_progress=self.holdout_progress(session, study)
+            if study.partition == "holdout" and (admin or manages)
+            else None,
             revision=study.revision,
             consent=None
             if consent is None
@@ -705,6 +796,7 @@ class Studies:
                     rating_count=rating_counts.get(p.id, 0),
                     external_human_rating_count=external_counts.get(p.id, 0),
                     ai_rating_count=ai_counts.get(p.id, 0),
+                    member_id=p.member_id if manages else None,
                     created_at=p.created_at,
                 )
                 for p in photos

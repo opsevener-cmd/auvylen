@@ -157,9 +157,11 @@ export interface TrainingReadiness {
 
 /** Phase 7A consented collection: no consumer model output and no holdout exports. */
 export interface StudyConsent {id: string; version: number; sha256: string; text_en: string; text_zh: string; contact_en: string; contact_zh: string; rights_reference: string; created_at: string}
-export interface StudyMember {id: string; role: string; approved: boolean; active: boolean; verification_reference: string | null}
-export interface StudyPhoto {source_type?: "participant" | "external_dataset"; id: string; review: string; pose: string; lighting: string; rating_count: number; external_human_rating_count?: number; ai_rating_count?: number; created_at: string}
-export interface CollectionStudy {id: string; title: string; partition: "development" | "holdout"; status: string; fixture_only: boolean; retention_days: number; can_manage: boolean; can_administer: boolean; consent: StudyConsent | null; memberships: StudyMember[]; members: StudyMember[]; photos: StudyPhoto[]; seal_sha256: string | null; revision: number; photo_count: number; rating_count: number; external_human_rating_count?: number; ai_rating_count?: number}
+export interface StudyMember {id: string; role: string; approved: boolean; active: boolean; consent_current?: boolean; verification_reference: string | null}
+export interface StudyPhoto {source_type?: "participant" | "external_dataset"; id: string; review: string; pose: string; lighting: string; rating_count: number; external_human_rating_count?: number; ai_rating_count?: number; member_id?: string | null; created_at: string}
+/** Counts only: no scores, distributions, identities or photo IDs. */
+export interface HoldoutProgress {target_subjects: number; target_ratings: number; custodian_ready: boolean; members_waiting: number; verified_contributors: number; verified_raters: number; portraits_waiting: number; portraits_approved: number; subjects_with_portrait: number; portraits_complete: number; subjects_complete: number; ratings_missing: number; seal_broken: boolean; earliest_expiry: string | null}
+export interface CollectionStudy {id: string; title: string; partition: "development" | "holdout"; status: string; fixture_only: boolean; retention_days: number; can_manage: boolean; can_administer: boolean; is_custodian?: boolean; holdout_progress?: HoldoutProgress | null; consent: StudyConsent | null; memberships: StudyMember[]; members: StudyMember[]; photos: StudyPhoto[]; seal_sha256: string | null; revision: number; photo_count: number; rating_count: number; external_human_rating_count?: number; ai_rating_count?: number}
 export interface StudyAssignment {id: string; expires_at: string; not_before: string}
 export interface StudyExport {id: string; status: string; sha256: string; images: number; subjects: number; expires_at: string}
 

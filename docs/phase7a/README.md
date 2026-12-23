@@ -10,7 +10,9 @@ research portraits, see [External portrait import](external-portrait-import.md).
 `labels.csv` (vote counts) plus an operator-written `plan.json` for `aesthetic_train`.
 The rollout plan, collection target and open blockers are in [rollout.md](rollout.md);
 the bilingual commercial consent sample is in [consent.md](consent.md); the operator
-steps are in [vps-ops-checklist.md](vps-ops-checklist.md). Passages below describe
+steps are in [vps-ops-checklist.md](vps-ops-checklist.md). For an independent holdout, use
+the [holdout campaign runbook](holdout-campaign.md) and its
+[testing-only consent sample](holdout-consent.md). Passages below describe
 the original 1–7 research design where they say so.
 The [PR #16 peer review](peer-review.md) updates the export and rating diagnostics below.
 It adds `/research/studies` to the merged development baseline `3df2ff1` without
@@ -117,7 +119,9 @@ Private files use separate development, holdout and export namespaces. Every ima
 request checks authorization and expiry and uses `private, no-store`.
 
 Holdout export is hard denied, including to the Owner and the operator export CLI. Only
-its custodian can seal a closed holdout with eligible human ratings. The seal binds
+its custodian can seal a closed holdout with eligible human ratings; a real holdout also
+needs 30 people with a portrait that has at least five ratings. The custodian cannot
+contribute or rate in the same study. The seal binds
 subject/rater pseudonyms, photo and label identifiers, normalized-pixel and stored-byte
 hashes, capture details, consent IDs and revision. Once sealed it cannot reopen, change
 consent or be resealed under the same study. Removal or retention invalidates the seal
