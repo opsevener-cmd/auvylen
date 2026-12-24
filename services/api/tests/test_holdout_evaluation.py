@@ -1,15 +1,18 @@
 """Fake accounts, generated pixels, mathematical labels: no real participants."""
 
 import hashlib
+import sys
 from datetime import timedelta
+from io import BytesIO, TextIOWrapper
 from uuid import UUID
 
 import numpy as np
 import pytest
 from aevyra_api.commercial.models import now
+from aevyra_api.studies import holdout_control as control
 from aevyra_api.studies import holdout_evaluation as ev
-from aevyra_api.studies.holdout_control import COMPLETED, STARTED
-from aevyra_api.studies.models import Assignment, Study, StudyAudit
+from aevyra_api.studies.holdout_control import APPROVED, COMPLETED, RENEWED, STARTED
+from aevyra_api.studies.models import Assignment, Photo, Study, StudyAudit
 from aevyra_inference.extractors import BASELINE, dimension
 from aevyra_inference.native import fit_head
 from aevyra_inference.native_checkpoint import new_manifest, write
@@ -173,18 +176,25 @@ def sealed_fixture(credits, tmp_path):
         "valid_until": (now() + timedelta(hours=1)).isoformat(),
         "reviewed_evaluation_only": True,
     }
+    return data, plan, pin, seal, candidate, study, photos, approval
+
+
+@pytest.fixture
+def approved_fixture(credits, sealed_fixture):
+    *_, study, photos, approval = sealed_fixture
+    path = f"/{study}/holdout-evaluation/approve"
     login_owner(credits)
-    assert post(credits, path + "/approve", approval).status_code == 403
-    login(credits, name)
-    response = post(credits, path + "/approve", approval)
+    assert post(credits, path, approval).status_code == 403
+    login(credits, "aggregate-fixture-custodian")
+    response = post(credits, path, approval)
     assert response.status_code == 200, response.text
-    return data, plan, pin, seal, candidate, study, photos
+    return sealed_fixture
 
 
 def test_sealed_fixture_aggregate_no_repeat_or_individual_output(
-    credits, sealed_fixture, monkeypatch
+    credits, approved_fixture, monkeypatch
 ):
-    data, plan, pin, seal, candidate, study, photos = sealed_fixture
+    data, plan, pin, seal, candidate, study, photos, _ = approved_fixture
     with pytest.raises(ValueError, match="seal"):
         ev.run(data, plan, pin, "0" * 64, candidate, fixture=True)
     with pytest.raises(ValueError, match="mode"):
@@ -224,8 +234,8 @@ def test_sealed_fixture_aggregate_no_repeat_or_individual_output(
         ev.run(data, plan, pin, seal, candidate, fixture=True)
 
 
-def test_real_gate_closed_and_revocation_during_inference(credits, sealed_fixture, monkeypatch):
-    data, plan, pin, seal, candidate, study, _ = sealed_fixture
+def test_real_gate_closed_and_revocation_during_inference(credits, approved_fixture, monkeypatch):
+    data, plan, pin, seal, candidate, study, _, _ = approved_fixture
     with data.sessions() as session:
         row = session.get(Study, UUID(study))
         row.fixture_only = False  # Never commit or access real material.
@@ -250,3 +260,127 @@ def test_real_gate_closed_and_revocation_during_inference(credits, sealed_fixtur
     with data.sessions() as session:
         assert session.scalar(select(StudyAudit.id).where(StudyAudit.action == STARTED))
         assert session.scalar(select(StudyAudit.id).where(StudyAudit.action == COMPLETED)) is None
+
+
+def test_technical_readiness_precedes_custody_approval(sealed_fixture, monkeypatch, capsys):
+    data, plan, pin, seal, candidate, _, _, _ = sealed_fixture
+    with pytest.raises(ValueError, match="custody commitments"):
+        ev.run(data, plan, pin, seal, candidate, fixture=True, preflight=True)
+
+    def private_access(*args, **kwargs):
+        pytest.fail("Technical readiness must not open a DB or the holdout store")
+
+    monkeypatch.setattr(ev, "Settings", lambda: data.settings)
+    monkeypatch.setattr(ev, "build_engine", private_access)
+    monkeypatch.setattr(ev, "PrivateArtifactStore", private_access)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "holdout_evaluation",
+            "--mode",
+            "fixture",
+            "--candidate-dir",
+            str(candidate),
+            "--plan-sha256",
+            pin,
+            "--readiness-only",
+        ],
+    )
+    monkeypatch.setattr(sys, "stdin", TextIOWrapper(BytesIO(plan.model_dump_json().encode())))
+    assert ev.main() == 0
+    output = capsys.readouterr().out
+    assert '"status": "technical_ready"' in output
+    assert '"authorization_checked": false' in output
+    assert '"photos"' not in output and '"primary_ratings"' not in output
+    with data.sessions() as session:
+        assert (
+            session.scalar(
+                select(StudyAudit.id).where(StudyAudit.action.in_((APPROVED, STARTED, COMPLETED)))
+            )
+            is None
+        )
+
+
+def advance_past_approval(monkeypatch):
+    elapsed = now() + timedelta(hours=2)
+    monkeypatch.setattr(control, "now", lambda: elapsed)
+    monkeypatch.setattr(ev, "now", lambda: elapsed)
+    return elapsed
+
+
+def test_renewal_appends_audit_and_binds_one_shot(credits, approved_fixture, monkeypatch):
+    data, plan, pin, seal, candidate, study, _, approval = approved_fixture
+    path = f"/{study}/holdout-evaluation"
+    assert post(credits, path + "/renew", {**approval, **key()}).status_code == 409
+    elapsed = advance_past_approval(monkeypatch)
+    with pytest.raises(ValueError, match="approval expired"):
+        ev.run(data, plan, pin, seal, candidate, fixture=True)
+    body = {**approval, **key(), "valid_until": (elapsed + timedelta(hours=1)).isoformat()}
+    login_owner(credits)
+    assert post(credits, path + "/renew", body).status_code == 403
+    login(credits, "aggregate-fixture-custodian")
+    for field in ("plan_sha256", "candidate_manifest_sha256", "seal_sha256", "consent_sha256"):
+        assert post(credits, path + "/renew", {**body, field: "0" * 64}).status_code == 409
+    assert post(credits, path + "/approve", body).status_code == 409
+    for _ in range(2):
+        response = post(credits, path + "/renew", body)
+        assert response.status_code == 200, response.text
+
+    with data.sessions() as session:
+        original = session.scalar(select(StudyAudit).where(StudyAudit.action == APPROVED))
+        (renewed,) = list(session.scalars(select(StudyAudit).where(StudyAudit.action == RENEWED)))
+        assert renewed.details["previous_approval_id"] == str(original.id)
+        assert original.details["valid_until"] != renewed.details["valid_until"]
+        renewal_id = str(renewed.id)
+
+    report = ev.run(data, plan, pin, seal, candidate, fixture=True)
+    assert ev.run(data, plan, pin, seal, candidate, fixture=True) == report
+    with data.sessions() as session:
+        attempt = session.scalar(select(StudyAudit).where(StudyAudit.action == STARTED))
+        assert attempt.details["approval_id"] == renewal_id
+
+    after_renewal = elapsed + timedelta(hours=2)
+    monkeypatch.setattr(control, "now", lambda: after_renewal)
+    monkeypatch.setattr(ev, "now", lambda: after_renewal)
+    body = {**body, **key(), "valid_until": (after_renewal + timedelta(hours=1)).isoformat()}
+    login(credits, "aggregate-fixture-custodian")
+    assert post(credits, path + "/renew", body).status_code == 409
+    with pytest.raises(ValueError, match="approval expired"):
+        ev.run(data, plan, pin, seal, candidate, fixture=True)
+
+
+@pytest.mark.parametrize("reason", ["withdrawal", "changed_vote", "retention", "failed_attempt"])
+def test_renewal_refuses_invalidated_holdout(credits, approved_fixture, monkeypatch, reason):
+    data, plan, pin, seal, candidate, study, photos, approval = approved_fixture
+    if reason == "failed_attempt":
+
+        class FailingExtractor:
+            def extract_batch(self, payloads):
+                raise RuntimeError("fixture inference failure")
+
+        monkeypatch.setattr(ev, "create_extractor", lambda *args: FailingExtractor())
+        with pytest.raises(RuntimeError, match="fixture inference failure"):
+            ev.run(data, plan, pin, seal, candidate, fixture=True)
+        with data.sessions() as session:
+            assert session.scalar(select(StudyAudit.id).where(StudyAudit.action == STARTED))
+            assert (
+                session.scalar(select(StudyAudit.id).where(StudyAudit.action == COMPLETED)) is None
+            )
+
+    elapsed = advance_past_approval(monkeypatch)
+    if reason == "withdrawal":
+        login(credits, "aggregate-fixture-person-0")
+        assert post(credits, f"/{study}/withdraw", key()).status_code == 200
+    elif reason == "changed_vote":
+        with data.sessions.begin() as session:
+            vote = session.scalar(select(Assignment).where(Assignment.photo_id == photos[0]))
+            vote.score = vote.score % 5 + 1
+    elif reason == "retention":
+        with data.sessions.begin() as session:
+            session.get(Photo, photos[0]).expires_at = elapsed + timedelta(minutes=5)
+    login(credits, "aggregate-fixture-custodian")
+    body = {**approval, **key(), "valid_until": (elapsed + timedelta(hours=1)).isoformat()}
+    assert post(credits, f"/{study}/holdout-evaluation/renew", body).status_code == 409
+    with data.sessions() as session:
+        assert session.scalar(select(StudyAudit.id).where(StudyAudit.action == RENEWED)) is None

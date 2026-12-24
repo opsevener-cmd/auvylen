@@ -24,8 +24,9 @@ The test creates generated RGB images and fixture-only accounts, five fake
 contributors, three fixture raters and a mathematical ridge candidate. It goes
 through consent, verification, upload, approval, close, seal and custody approval.
 The 15 fake scores are seeded in the test database to test the aggregate evaluator
-without assignment timing. It checks preflight, one-shot prediction, aggregate
-retrieval and two withdrawal cases. It does not test actual human accuracy,
+without assignment timing. It checks technical readiness before approval, expiry and
+renewal, authorized preflight, one-shot prediction, aggregate retrieval and withdrawal.
+It does not test actual human accuracy,
 independence of real people, DINOv2 performance on the VPS, or the full collection UI.
 The collection routes and pages, including assignments, expiry, withdrawal and access
 restrictions, are rehearsed separately in `test_holdout_rehearsal.py` and the study browser test. Do not reuse
@@ -92,13 +93,38 @@ These routes only accept custody commitments, never images/labels:
   `consent_sha256`, `consent_review_reference`, `independence_review_reference`,
   `valid_until` (timezone-aware ISO timestamp, no more than 24 hours ahead and
   no later than earliest photo expiry), `reviewed_evaluation_only: true`.
-  Approve only when the private operator is prepared to perform the evaluation.
-  The approval must be genuine; no example IDs or invented evidence. This first
-  implementation deliberately does not support renewing an expired approval.
+  Approve when the private operator has completed technical readiness and is prepared
+  to perform the evaluation. Use genuine consent and independence evidence.
+* `POST /api/v1/research/studies/{study_id}/holdout-evaluation/renew`: after approval
+  expires, send the same request schema with a new idempotency key, fresh review
+  references and a new expiry. The plan, candidate manifest, seal and consent pins
+  must all match the expired approval. The custodian must sign in freshly and
+  reaffirm evaluation-only use. Renewal checks the live seal and the remaining
+  retention window. It appends an audit row referencing the previous approval.
+  Retrying the same request while that renewal is current does not create another
+  row. An evaluation claim, including one that failed before producing a report,
+  prevents renewal.
 
-The CLI runs within the isolated authorized API environment, not through HTTP.
-After custody approval, use the private plan on stdin, candidate directory, exact
-plan and seal pins. For a generated fixture session only:
+The CLI runs within the isolated research environment. Before requesting custody
+approval, check the plan pin, candidate and extractor runtime using a generated
+image. Technical readiness works without a database connection, a holdout seal
+or an approval. It returns a status and the candidate pin. The generated score
+is discarded. A successful check does not establish that the real holdout is
+eligible, that the plan was registered in time, or that evaluation is authorized.
+
+```sh
+python -m aevyra_api.studies.holdout_evaluation \
+  --mode fixture --plan-sha256 "$PLAN_SHA256" \
+  --candidate-dir "$PRIVATE_CANDIDATE_DIR" --readiness-only < "$PRIVATE_PLAN"
+```
+
+Use fixture mode for the generated fixture candidate. In real mode, technical
+readiness instead checks the pinned non-fixture DINOv2 candidate on the same
+generated pixels and can run while the real evaluation gate is off.
+
+After custody approval, run authorized preflight with the exact plan and seal
+pins. Unlike technical readiness, preflight checks live holdout records and
+private artifact bytes. For a generated fixture session:
 
 ```sh
 python -m aevyra_api.studies.holdout_evaluation \
@@ -129,5 +155,6 @@ operational restrictions and an independent review of execution/outputs.
 The output always has `release_eligible: false`, `commercial_clearance: false`,
 and `consumer_enabled: false`; the S1 sample-floor indicator alone is explicitly
 not a release gate. A separate model-release review and owner decision remain
-required. A failed, expired, or invalidated seal cannot be silently extended,
-repaired, or reused for tuning.
+required. Renewing approval extends only the authorization window for an unattempted,
+unchanged seal. It cannot extend photo retention, restore a withdrawn record, or
+make an invalidated seal usable.

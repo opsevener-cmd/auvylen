@@ -584,3 +584,12 @@ def holdout_approve(
     rate(request, "holdout-evaluation-approval", 10, user.public_user_id)
     authorize(service(request), user.id, study_id, token(request), body)
     return {"saved": True}
+
+
+@router.post("/{study_id}/holdout-evaluation/renew", dependencies=[Depends(csrf)])
+def holdout_renew(
+    study_id: UUID, body: HoldoutApproval, request: Request, user: CurrentUser
+) -> dict[str, bool]:
+    rate(request, "holdout-evaluation-approval", 10, user.public_user_id)
+    authorize(service(request), user.id, study_id, token(request), body, renew=True)
+    return {"saved": True}
