@@ -13,7 +13,7 @@ from zipfile import ZIP_STORED, ZipFile
 
 from aevyra_contracts.studies import STUDY_RATING_MAX, ExportView
 from pydantic import JsonValue
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, ScalarSelect, select
 from sqlalchemy.orm import Session
 
 from aevyra_api.administration import audit
@@ -31,6 +31,7 @@ from aevyra_api.studies.models import (
     ExternalHumanRating,
     ExternalPortrait,
     Member,
+    Person,
     Photo,
     Receipt,
     Study,
@@ -53,12 +54,42 @@ def export_view(row: StudyExport) -> ExportView:
     )
 
 
+def current_consent(study_id: UUID) -> ScalarSelect[UUID]:
+    return (
+        select(ConsentVersion.id)
+        .where(ConsentVersion.study_id == study_id)
+        .order_by(ConsentVersion.version.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+
+
+def open_account() -> ColumnElement[bool]:
+    """The member's account is neither disabled nor erased."""
+    return Member.person_id.in_(
+        select(Person.id)
+        .join(User, Person.user_id == User.id)
+        .where(User.disabled_at.is_(None), User.erased_at.is_(None))
+    )
+
+
 def eligible(
     session: Session, study: Study, *, min_raters: int
 ) -> list[tuple[Photo, list[Assignment]]]:
     """Approved portraits with at least ``min_raters`` independent primary ratings."""
     if min_raters < 3:
         raise ValueError("At least three independent raters are required")
+    member_rules: list[ColumnElement[bool]] = []
+    photo_rules: list[ColumnElement[bool]] = []
+    vote_rules: list[ColumnElement[bool]] = []
+    if study.partition == "holdout":
+        # The sealed evaluator accepts only the current consent version and open accounts.
+        # Sealing must use the same rule: a seal is permanent, so one that the evaluator
+        # would refuse can never be repaired.
+        current = current_consent(study.id)
+        member_rules = [Member.consent_id == current, open_account()]
+        photo_rules = [Photo.consent_id == current]
+        vote_rules = [Assignment.consent_id == current]
     photos = session.scalars(
         select(Photo)
         .join(Member, Photo.member_id == Member.id)
@@ -68,6 +99,8 @@ def eligible(
             Photo.expires_at > now(),
             Member.active.is_(True),
             Member.approved.is_(True),
+            *member_rules,
+            *photo_rules,
         )
         .order_by(Photo.id)
     )
@@ -82,6 +115,8 @@ def eligible(
                 Assignment.score.is_not(None),
                 Member.active.is_(True),
                 Member.approved.is_(True),
+                *member_rules,
+                *vote_rules,
             )
             .order_by(Assignment.id)
         )

@@ -13,6 +13,7 @@ from aevyra_contracts.external_study import (
     ExternalImportResult,
     ExternalImportReview,
 )
+from aevyra_contracts.holdout import HoldoutApproval, HoldoutPlanPin
 from aevyra_contracts.studies import (
     AssignmentView,
     ConsentPublish,
@@ -54,6 +55,7 @@ from aevyra_api.studies.ai_annotations import MAX_AI_IMPORT_BYTES, AIImports, re
 from aevyra_api.studies.exports import Exports
 from aevyra_api.studies.external import ExternalImports, filename
 from aevyra_api.studies.external_human import MAX_EXTERNAL_HUMAN_BYTES, ExternalHumanImports
+from aevyra_api.studies.holdout_control import authorize, preregister
 from aevyra_api.studies.models import ConsentVersion, Receipt, StudyAudit
 from aevyra_api.studies.service import Studies
 from aevyra_api.upload_body import BodyTooLarge, UploadBody
@@ -516,6 +518,7 @@ def study_audit(study_id: UUID, request: Request, user: CurrentUser) -> list[dic
         data.manager(session, study, user)
         return [
             {
+                "id": str(row.id),
                 "action": row.action,
                 "actor_ref": row.actor_ref,
                 "created_at": row.created_at.isoformat(),
@@ -564,3 +567,30 @@ def download(study_id: UUID, export_id: UUID, request: Request, user: Owner) -> 
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.post("/{study_id}/holdout-evaluation/plan", dependencies=[Depends(csrf)])
+def holdout_plan(
+    study_id: UUID, body: HoldoutPlanPin, request: Request, user: CurrentUser
+) -> dict[str, bool]:
+    rate(request, "holdout-evaluation-approval", 10, user.public_user_id)
+    preregister(service(request), user.id, study_id, token(request), body)
+    return {"saved": True}
+
+
+@router.post("/{study_id}/holdout-evaluation/approve", dependencies=[Depends(csrf)])
+def holdout_approve(
+    study_id: UUID, body: HoldoutApproval, request: Request, user: CurrentUser
+) -> dict[str, bool]:
+    rate(request, "holdout-evaluation-approval", 10, user.public_user_id)
+    authorize(service(request), user.id, study_id, token(request), body)
+    return {"saved": True}
+
+
+@router.post("/{study_id}/holdout-evaluation/renew", dependencies=[Depends(csrf)])
+def holdout_renew(
+    study_id: UUID, body: HoldoutApproval, request: Request, user: CurrentUser
+) -> dict[str, bool]:
+    rate(request, "holdout-evaluation-approval", 10, user.public_user_id)
+    authorize(service(request), user.id, study_id, token(request), body, renew=True)
+    return {"saved": True}

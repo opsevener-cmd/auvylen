@@ -260,6 +260,7 @@ dashes only; no names or emails).
   `APP_ENV=production`, secure cookies and a non-empty reference). Set
   `STUDY_REAL_COLLECTION_ENABLED=false` and `dc up -d --wait api worker`.
 
+- [ ] For an independent holdout, stop here and follow [holdout-campaign.md](holdout-campaign.md).
 - [ ] As Owner: create a **development** study with "Approved real collection" ticked,
   retention 90 days. Publish the **reviewed** consent with every placeholder filled.
   Save its SHA-256 in your private notes.

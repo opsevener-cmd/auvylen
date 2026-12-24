@@ -15,6 +15,7 @@ from aevyra_api.studies.models import (
     Assignment,
     Photo,
     Study,
+    StudyAudit,
 )
 from aevyra_api.studies.service import Studies
 from aevyra_inference.native_data import Collection, load_rows
@@ -60,7 +61,7 @@ def setup(credits, tmp_path):
     return Studies(credits.sessions, s)
 
 
-def create(credits, *, partition="development", custodian=None):
+def create(credits, *, partition="development", custodian=None, real=False):
     response = post(
         credits,
         "",
@@ -69,6 +70,7 @@ def create(credits, *, partition="development", custodian=None):
             "title": "Authorized fixture study",
             "partition": partition,
             "custodian_public_id": custodian,
+            "fixture_only": not real,
         },
     )
     assert response.status_code == 201, response.text
@@ -119,6 +121,7 @@ def join(credits, code, role, name):
             "understood": True,
             "research_permission": True,
             "fixture_confirmed": True,
+            "independence_confirmed": info["partition"] == "holdout" and role != "custodian",
         },
     )
     assert response.status_code == 200, response.text
@@ -1182,7 +1185,7 @@ def test_operator_plan_records_commercial_use_only_for_every_reviewed_consent():
         )
 
 
-def join_open(credits, study, role, *, fixture=True):
+def join_open(credits, study, role, *, fixture=True, independent=False):
     consent = credits.client.get(f"{BASE}/{study}").json()["consent"]
     return post(
         credits,
@@ -1197,6 +1200,7 @@ def join_open(credits, study, role, *, fixture=True):
             "understood": True,
             "research_permission": True,
             "fixture_confirmed": fixture,
+            "independence_confirmed": independent,
         },
     )
 
@@ -1266,3 +1270,249 @@ def test_routine_owner_moderation_needs_no_fresh_sign_in(credits, tmp_path):
         },
     )
     assert (response.status_code, response.json()["detail"]) == (403, "study_fresh_signin")
+
+
+def holdout(credits, name, *, real=False):
+    """An open holdout of generated data with its own custodian, who ends signed in."""
+    custodian = register(credits.client, name)
+    login_owner(credits)
+    study, code = create(
+        credits, partition="holdout", custodian=custodian["public_user_id"], real=real
+    )
+    login(credits, name)
+    assert join_open(credits, study, "custodian").status_code == 200
+    if real:
+        # A real holdout opens only with an evaluation plan. Opaque test digests only.
+        credits.client.app.state.settings.study_holdout_real_evaluation_enabled = True
+        credits.client.app.state.settings.study_holdout_evaluation_review_reference = "test-only"
+        login_owner(credits)
+        response = act(credits, study, "open")
+        assert response.json()["detail"] == "study_evaluation_plan_required"
+        login(credits, name)
+        pins = {"plan_sha256": "a" * 64, "candidate_manifest_sha256": "b" * 64}
+        response = post(credits, f"/{study}/holdout-evaluation/plan", {**key(), **pins})
+        assert response.status_code == 200, response.text
+    login_owner(credits)
+    assert act(credits, study, "open").status_code == 200
+    login(credits, name)
+    return study, code
+
+
+def progress(credits, study):
+    return credits.client.get(f"{BASE}/{study}").json()["holdout_progress"]
+
+
+def test_holdout_roles_need_independence_and_exclude_the_custodian(credits, tmp_path):
+    setup(credits, tmp_path)
+    study, _ = holdout(credits, "roles-custodian")
+    for role in ("contributor", "rater"):
+        response = join_open(credits, study, role, independent=True)
+        assert (response.status_code, response.json()["detail"]) == (409, "study_custodian_role")
+    register(credits.client, "roles-participant")
+    response = join_open(credits, study, "contributor")
+    assert response.json()["detail"] == "study_independence_required"
+    assert join_open(credits, study, "contributor", independent=True).status_code == 200
+    view = credits.client.get(f"{BASE}/{study}").json()
+    # Participants never see campaign counts, other members, or who the custodian is.
+    assert view["holdout_progress"] is None and view["is_custodian"] is False
+    assert view["members"] == []
+    with credits.sessions() as session:
+        accepted = session.scalars(
+            select(StudyAudit).where(StudyAudit.action == "study.consent_accepted")
+        ).all()
+        roles = {a.details["role"]: a.details.get("independence_confirmed") for a in accepted}
+    assert roles == {"custodian": None, "contributor": True}
+
+
+def test_holdout_progress_is_counts_only_and_follows_withdrawal(credits, tmp_path):
+    setup(credits, tmp_path)
+    study, code = holdout(credits, "progress-custodian")
+    _, member = join(credits, code, "contributor", "progress-person")
+
+    def review(path, **body):
+        # Many account switches in one test; the login limit is covered elsewhere.
+        credits.client.app.state.rate_limiter.counts.clear()
+        login(credits, "progress-custodian")
+        response = post(credits, f"/{study}/{path}/review", {**key(), "approved": True, **body})
+        assert response.status_code == 200, response.text
+
+    login(credits, "progress-custodian")
+    assert progress(credits, study)["members_waiting"] == 1
+    review(f"members/{member}", verification_reference="progress-person-proof")
+    login(credits, "progress-person")
+    photo_id = photo(credits, study).json()["id"]
+    assert credits.client.get(f"{BASE}/{study}").json()["photos"][0]["member_id"] is None
+    login(credits, "progress-custodian")
+    assert progress(credits, study)["portraits_waiting"] == 1
+    # The custodian can match a portrait to the receipt they verified.
+    managed = credits.client.get(f"{BASE}/{study}").json()
+    assert managed["is_custodian"] is True and managed["photos"][0]["member_id"] == member
+    review(f"photos/{photo_id}", reason="Generated fixture")
+    raters = []
+    for i in range(3):
+        _, rater = join(credits, code, "rater", f"progress-rater-{i}")
+        raters.append(rater)
+        review(f"members/{rater}", verification_reference=f"progress-rater-proof-{i}")
+        login(credits, f"progress-rater-{i}")
+        rate(credits, study, i + 2)
+    login_owner(credits)
+    view = credits.client.get(f"{BASE}/{study}").json()
+    done = view["holdout_progress"]
+    assert view["photos"] == [] and view["members"] == [] and view["can_manage"] is False
+    assert done.pop("earliest_expiry")
+    assert done.pop("evaluation") == {
+        "available": True,
+        "stage": "none",
+        "plan_sha256": None,
+        "candidate_manifest_sha256": None,
+        "valid_until": None,
+        "approval_id": None,
+        "previous_approval_id": None,
+    }
+    assert done == {
+        "target_subjects": 30,
+        "target_ratings": 3,
+        "custodian_ready": True,
+        "members_waiting": 0,
+        "verified_contributors": 1,
+        "verified_raters": 3,
+        "portraits_waiting": 0,
+        "portraits_approved": 1,
+        "portraits_superseded": 0,
+        "subjects_with_portrait": 1,
+        "portraits_complete": 1,
+        "subjects_complete": 1,
+        "ratings_missing": 0,
+        "seal_broken": False,
+    }
+    # Suspending a rater removes their vote from the count.
+    login(credits, "progress-custodian")
+    body = {**key(), "approved": False, "verification_reference": "progress-rater-proof-0"}
+    assert post(credits, f"/{study}/members/{raters[0]}/review", body).status_code == 200
+    after = progress(credits, study)
+    assert (after["subjects_complete"], after["ratings_missing"]) == (0, 1)
+    review(f"members/{raters[0]}", verification_reference="progress-rater-proof-0")
+    login_owner(credits)
+    assert act(credits, study, "close").status_code == 200
+    login(credits, "progress-custodian")
+    assert act(credits, study, "seal").status_code == 200
+    login(credits, "progress-person")
+    assert post(credits, f"/{study}/withdraw", key()).status_code == 200
+    login_owner(credits)
+    after = progress(credits, study)
+    assert after["seal_broken"] is True
+    assert (after["subjects_complete"], after["portraits_approved"]) == (0, 0)
+
+
+def test_real_holdout_cannot_be_sealed_below_thirty_people_or_five_ratings(credits, tmp_path):
+    from aevyra_api.studies.models import ConsentVersion, Member, Person
+    from sqlalchemy import update
+
+    data = setup(credits, tmp_path)  # Minimum lowered to 3; a real holdout must ignore that.
+    data.settings.study_real_collection_enabled = True  # In-memory test database only.
+    study, _ = holdout(credits, "target-custodian", real=True)
+    sid = UUID(study)
+    people = [register(credits.client, f"target-person-{i:02d}") for i in range(30)]
+    with credits.sessions.begin() as session:
+        from aevyra_api.credits.models import User
+
+        consent = session.scalar(select(ConsentVersion.id).where(ConsentVersion.study_id == sid))
+        raters, photos = [], []
+        for i, account in enumerate(people):
+            user = session.scalar(
+                select(User.id).where(User.public_user_id == account["public_user_id"])
+            )
+            person = Person(user_id=user, partition="holdout")
+            session.add(person)
+            session.flush()
+            common = {
+                "study_id": sid,
+                "person_id": person.id,
+                "consent_id": consent,
+                "approved": True,
+            }
+            contributor = Member(role="contributor", **common)
+            session.add(contributor)
+            if i < 6:
+                raters.append(Member(role="rater", **common))
+                session.add(raters[-1])
+            session.flush()
+            photos.append(
+                Photo(
+                    study_id=sid,
+                    member_id=contributor.id,
+                    consent_id=consent,
+                    request_key=str(uuid4()),
+                    artifact_id=uuid4(),
+                    sha256=f"{i:064x}",
+                    artifact_sha256="0" * 64,
+                    review="APPROVED",
+                    pose="frontal",
+                    lighting="diffuse",
+                    expires_at=now() + timedelta(days=30),
+                )
+            )
+            session.add(photos[-1])
+        session.flush()
+        for i, item in enumerate(photos):
+            for rater in [r for j, r in enumerate(raters) if j != i][:5]:
+                session.add(
+                    Assignment(
+                        study_id=sid,
+                        member_id=rater.id,
+                        photo_id=item.id,
+                        consent_id=consent,
+                        status="SAVED",
+                        score=3,
+                        expires_at=now(),
+                    )
+                )
+        first = photos[0].id
+        session.flush()
+        spare = session.scalar(select(Assignment.id).where(Assignment.photo_id == first))
+        session.execute(
+            update(Assignment).where(Assignment.id == spare).values(status="CANCELLED", score=None)
+        )
+    login_owner(credits)
+    assert act(credits, study, "close").status_code == 200
+    login(credits, "target-custodian")
+    # 29 people have five ratings; one has four.
+    state = progress(credits, study)
+    assert (state["target_ratings"], state["subjects_complete"]) == (5, 29)
+    assert state["ratings_missing"] == 1
+    response = act(credits, study, "seal")
+    assert (response.status_code, response.json()["detail"]) == (409, "study_holdout_incomplete")
+    with credits.sessions.begin() as session:
+        session.execute(
+            update(Assignment).where(Assignment.id == spare).values(status="SAVED", score=3)
+        )
+    assert progress(credits, study)["subjects_complete"] == 30
+    assert act(credits, study, "seal").status_code == 200
+
+
+def test_members_are_told_when_their_accepted_consent_is_out_of_date(credits, tmp_path):
+    setup(credits, tmp_path)
+    study, code = create(credits)
+    join(credits, code, "rater", "stale-consent-rater")
+
+    def current():
+        view = credits.client.get(f"{BASE}/{study}").json()
+        return [(m["role"], m["consent_current"]) for m in view["memberships"]]
+
+    assert current() == [("rater", True)]
+    login_owner(credits)
+    body = {
+        **key(),
+        "text_en": TEXT_EN + " Version two.",
+        "text_zh": TEXT_ZH + "第二版。",
+        "contact_en": "Fixture operator only",
+        "contact_zh": "测试负责人",
+        "rights_reference": "fixture-rights-v2",
+    }
+    assert post(credits, f"/{study}/consent", body).status_code == 200
+    assert act(credits, study, "open").status_code == 200
+    login(credits, "stale-consent-rater")
+    assert current() == [("rater", False)]
+    assert join_open(credits, study, "rater").status_code == 200
+    assert current() == [("rater", True)]
+    assert len(credits.client.get(f"{BASE}/{study}/receipts").json()) == 2  # Old one is kept.
