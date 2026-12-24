@@ -1366,6 +1366,8 @@ def test_holdout_progress_is_counts_only_and_follows_withdrawal(credits, tmp_pat
         "plan_sha256": None,
         "candidate_manifest_sha256": None,
         "valid_until": None,
+        "approval_id": None,
+        "previous_approval_id": None,
     }
     assert done == {
         "target_subjects": 30,
