@@ -1,21 +1,28 @@
-"""Standalone Auvylen V1: separate switch, consent and safeguards. Generated pictures only."""
+"""Auvylen V1 entrance: own switch and consent, Gemini screening. Generated pictures only."""
 
 import base64
 import json
-from io import BytesIO
 
 import pytest
 from aevyra_api.logging import JsonFormatter
 from aevyra_api.photo_check import native
 from aevyra_api.photo_check.models import PhotoCheckAnalysis, PhotoCheckConsent
 from aevyra_api.photo_check.monitor import report
-from aevyra_api.photo_check.safeguards import REQUIRED, REVIEWED, BasicQuality
-from aevyra_contracts.photo_check import NATIVE_CONSENT_VERSION
-from PIL import Image, ImageFilter
+from aevyra_api.photo_check.service import SCREENING, PhotoCheckService
+from aevyra_contracts.photo_check import NATIVE_CONSENT_VERSION, NATIVE_DAILY_LIMIT
 from sqlalchemy import func, select
 from test_credits import credits as credits
 from test_credits import csrf_headers, register
-from test_photo_check import FakeTransport, accept, configure, jpeg, ok, submit
+from test_photo_check import (
+    FakeTransport,
+    accept,
+    configure,
+    gemini_reply,
+    jpeg,
+    ok,
+    photo_json,
+    submit,
+)
 
 MODELS = "/api/v1/photo-check/models"
 URL = f"{MODELS}/auvylen-v1"
@@ -26,16 +33,9 @@ CONSENT = {
 }
 
 
-class Guard:
-    def __init__(self, *answers):
-        self.answers, self.calls = list(answers), 0
-
-    def refuse(self, payload):
-        self.calls += 1
-        answer = self.answers.pop(0) if self.answers else None
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
+def screened(*photos):
+    """One Gemini reply; each item holds the changes for that photo."""
+    return (200, gemini_reply([photo_json(i, **item) for i, item in enumerate(photos)]))
 
 
 class Model:
@@ -62,7 +62,7 @@ def entrances(fixture):
 
 @pytest.fixture
 def ready(credits, tmp_path, monkeypatch):
-    """Every requirement met, with fake safeguards and a fake model."""
+    """Every requirement met, with a fake Gemini transport and a fake model."""
     register(credits.client)
     settings = credits.client.app.state.settings
     settings.private_model_root = tmp_path
@@ -72,8 +72,8 @@ def ready(credits, tmp_path, monkeypatch):
         (root / name).write_bytes(b"test placeholder")
     credits.switch = native.V1.switch(settings)
     credits.switch.touch()
-    credits.guards = {name: Guard() for name in REQUIRED}
-    credits.client.app.state.native_safeguards = credits.guards
+    credits.gemini = FakeTransport([])
+    configure(credits, credits.gemini)
     credits.model = Model()
     from aevyra_inference import photo_ridge
 
@@ -81,31 +81,28 @@ def ready(credits, tmp_path, monkeypatch):
     return credits
 
 
-def test_v1_stays_closed_without_reviewed_safeguards_even_when_switched_on(ready):
-    # Nothing in this release satisfies the safeguards, so nothing can open the entrance.
-    assert dict(REVIEWED) == {}
-    del ready.client.app.state.native_safeguards
-    state = entrances(ready)["auvylen-v1"]
-    assert (state["available"], state["reason"]) == (False, "safeguards_pending")
-    assert post(ready, f"{URL}/consent", CONSENT).status_code == 503
-    response = analyze(ready)
-    assert (response.status_code, response.json()["detail"]) == (503, "native_check_unavailable")
-    for missing in REQUIRED:
-        ready.client.app.state.native_safeguards = {
-            name: guard for name, guard in ready.guards.items() if name != missing
-        }
-        assert entrances(ready)["auvylen-v1"]["reason"] == "safeguards_pending", missing
-        assert analyze(ready).status_code == 503
-    assert ready.model.seen == []
+def test_v1_is_closed_whenever_gemini_cannot_screen(ready):
+    settings = ready.client.app.state.settings
+    post(ready, f"{URL}/consent", CONSENT)
+    for name, value in (("free_hook_enabled", False), ("gemini_api_key", None)):
+        before = getattr(settings, name)
+        setattr(settings, name, value)
+        state = entrances(ready)["auvylen-v1"]
+        assert (state["available"], state["reason"]) == (False, "screening_unavailable")
+        response = analyze(ready)
+        assert (response.status_code, response.json()["detail"]) == (
+            503,
+            "native_check_unavailable",
+        )
+        setattr(settings, name, before)
+    settings.free_hook_daily_budget_usd = 0
+    assert entrances(ready)["auvylen-v1"]["reason"] == "paused"
+    assert analyze(ready).status_code == 503
+    assert ready.model.seen == [] and ready.gemini.calls == []
 
 
-def test_each_entrance_has_its_own_switch(ready):
-    # V1 works while Gemini is off.
-    state = entrances(ready)
-    assert state["gemini"]["reason"] == "disabled" and state["auvylen-v1"]["available"] is True
-    assert (state["auvylen-v1"]["scale"], state["gemini"]["scale"]) == ([1, 7], None)
-    # Gemini works while V1 is off, and the switch for the added score does not open V1.
-    configure(ready, FakeTransport([ok()]))
+def test_v1_has_its_own_switch(ready):
+    # The switch for the score added to the Gemini check does not open V1.
     ready.switch.unlink()
     (ready.switch.parent / "enabled").touch()
     state = entrances(ready)
@@ -115,6 +112,7 @@ def test_each_entrance_has_its_own_switch(ready):
     # Nor does opening V1 add its score to the Gemini check.
     (ready.switch.parent / "enabled").unlink()
     ready.switch.touch()
+    ready.gemini.replies = [ok()]
     accept(ready)
     assert "native_score" not in submit(ready).json()["photos"][0]
 
@@ -122,7 +120,9 @@ def test_each_entrance_has_its_own_switch(ready):
 def test_missing_files_or_release_review_keep_v1_closed(ready):
     root = ready.switch.parent
     settings = ready.client.app.state.settings
-    data = native.NativeCheckService(ready.sessions, settings, native.V1, ready.guards)
+    data = native.NativeCheckService(
+        ready.sessions, settings, native.V1, PhotoCheckService(ready.sessions, settings)
+    )
     settings.api_environment = "staging"
     assert data.availability() == "not_approved"
     (root / "release.json").write_text("{}")
@@ -131,26 +131,46 @@ def test_missing_files_or_release_review_keep_v1_closed(ready):
     assert data.availability() == "not_installed"
 
 
-def test_v1_never_uses_gemini_its_consent_budget_or_quota(ready):
-    transport = FakeTransport([])
-    configure(ready, transport)
-    accept(ready)  # The Gemini terms do not cover V1.
+def test_gemini_screens_first_and_its_opinion_is_never_kept_or_charged(ready):
+    accept(ready)  # The Gemini check's terms do not cover V1.
     assert entrances(ready)["auvylen-v1"]["consent_required"] is True
     assert analyze(ready).json()["detail"] == "native_check_consent_required"
     before = ready.client.get("/api/v1/photo-check/status").json()
     assert post(ready, f"{URL}/consent", CONSENT).status_code == 200
     assert post(ready, f"{URL}/consent", CONSENT).status_code == 200
+    ready.gemini.replies = [screened({}, {}, {})]
     ready.model.scores = [3.25, 9.0, -2.0]
     result = analyze(ready, 3).json()
     assert [photo["score"] for photo in result["photos"]] == [3.25, 7, 1]
     assert [photo["raw_score"] for photo in result["photos"]] == [3.25, 9, -2]
+    assert set(result["photos"][0]) == {"index", "refusal_reason", "score", "raw_score"}
     assert (result["model"], result["version"]) == ("auvylen-v1", native.V1_VERSION)
     assert ready.model.seen[0] == base64.b64decode(jpeg())
-    assert transport.calls == []
+    assert len(ready.gemini.calls) == 1
+    # No quota, Credits or roast unlock; the call is still in the spend ledger.
     assert ready.client.get("/api/v1/photo-check/status").json() == before
     with ready.sessions() as session:
-        assert session.scalar(select(func.count()).select_from(PhotoCheckAnalysis)) == 0
+        row = session.scalars(select(PhotoCheckAnalysis)).one()
+        assert (row.prompt_version, row.consent_version) == (SCREENING, NATIVE_CONSENT_VERSION)
+        assert (row.status, row.result, row.funding, row.credits_charged) == (
+            "COMPLETED",
+            None,
+            None,
+            0,
+        )
+        assert row.cost_micro_usd > 0
         assert session.scalar(select(func.count()).select_from(PhotoCheckConsent)) == 2
+
+
+def test_daily_limit_protects_the_shared_budget(ready):
+    post(ready, f"{URL}/consent", CONSENT)
+    ready.gemini.replies = [ok() for _ in range(NATIVE_DAILY_LIMIT)]
+    ready.model.scores = [4.0] * NATIVE_DAILY_LIMIT
+    for _ in range(NATIVE_DAILY_LIMIT):
+        assert analyze(ready).status_code == 200
+    response = analyze(ready)
+    assert (response.status_code, response.json()["detail"]) == (429, "native_check_daily_limit")
+    assert len(ready.gemini.calls) == NATIVE_DAILY_LIMIT
 
 
 def test_own_adult_confirmation_and_valid_photos_are_required_every_time(ready):
@@ -161,7 +181,7 @@ def test_own_adult_confirmation_and_valid_photos_are_required_every_time(ready):
     for photos in ([], [jpeg()] * 6, ["not base64!"], [base64.b64encode(b"text").decode()]):
         assert analyze(ready, photos=photos).status_code == 422
     assert ready.model.seen == []
-    assert all(guard.calls == 0 for guard in ready.guards.values())
+    assert ready.gemini.calls == []
     assert post(ready, f"{MODELS}/unknown/analyses", {}).status_code == 404
     ready.client.cookies.clear()
     assert ready.client.get(MODELS).status_code == 401
@@ -169,32 +189,60 @@ def test_own_adult_confirmation_and_valid_photos_are_required_every_time(ready):
 
 def test_refused_photos_are_never_scored_and_reasons_stay_neutral(ready):
     post(ready, f"{URL}/consent", CONSENT)
-    ready.guards["minor"].answers = ["cannot_analyse"]
-    ready.guards["person"].answers = ["no_person"]
-    ready.guards["quality"].answers = ["blurry"]
+    # A possible minor, nudity and several people all give the same neutral reason.
+    ready.gemini.replies = [
+        screened(
+            {"refusal": "appears_under_18"},
+            {"refusal": "no_person"},
+            {"refusal": "explicit"},
+            {"scores": [5] * 6},
+            {},
+        )
+    ]
     ready.model.scores = [4.0]
-    photos = analyze(ready, 4).json()["photos"]
-    assert [p["refusal_reason"] for p in photos] == ["cannot_analyse", "no_person", "blurry", None]
-    assert [p["score"] for p in photos] == [None, None, None, 4]
+    photos = analyze(ready, 5).json()["photos"]
+    assert [p["refusal_reason"] for p in photos] == [
+        "cannot_analyse",
+        "no_person",
+        "cannot_analyse",
+        "low_quality",
+        None,
+    ]
+    assert [p["score"] for p in photos] == [None, None, None, None, 4]
     assert len(ready.model.seen) == 1
-    # A safeguard that would reveal why a person was refused is treated as a failure.
-    ready.guards["minor"].answers = ["blurry"]
-    assert analyze(ready).status_code == 503
 
 
-@pytest.mark.parametrize("name", REQUIRED)
-def test_a_failing_safeguard_withholds_every_score(ready, name, caplog):
+@pytest.mark.parametrize(
+    "reply",
+    [
+        (500, b"private photo details"),
+        (200, b"not json"),
+        (200, gemini_reply([photo_json(0)])),
+        (200, gemini_reply([photo_json(0), photo_json(0)])),
+        (200, gemini_reply([photo_json(0), photo_json(2)])),
+    ],
+)
+def test_failed_or_incomplete_screening_withholds_every_score(ready, reply, caplog):
     post(ready, f"{URL}/consent", CONSENT)
-    ready.guards[name].answers = [None, RuntimeError("private photo details")]
-    ready.model.scores = [4.0, 4.0]
+    ready.gemini.replies = [reply] * 5
     response = analyze(ready, 2)
     assert (response.status_code, response.json()["detail"]) == (503, "native_check_failed")
-    assert "score" not in response.text and "private photo details" not in caplog.text
+    assert ready.model.seen == []
+    assert "private photo details" not in caplog.text
+
+
+def test_failing_model_withholds_every_score(ready):
+    post(ready, f"{URL}/consent", CONSENT)
+    ready.gemini.replies = [screened({}, {})]
+    ready.model.scores = [4.0]  # The second photo fails.
+    response = analyze(ready, 2)
+    assert response.status_code == 503 and "score" not in response.text
 
 
 def test_switching_off_mid_request_withholds_the_result_and_logs_are_anonymous(ready, caplog):
     post(ready, f"{URL}/consent", CONSENT)
     caplog.set_level("INFO", logger="aevyra.photo_check.native")
+    ready.gemini.replies = [ok(), ok()]
     ready.model.scores = [4.0]
     assert analyze(ready).status_code == 200
     record = next(r for r in caplog.records if r.msg == "native_check_completed")
@@ -209,24 +257,9 @@ def test_switching_off_mid_request_withholds_the_result_and_logs_are_anonymous(r
     assert analyze(ready).status_code == 503
 
 
-def test_basic_quality_rejects_small_dark_bright_and_blurred_pictures():
-    def encoded(image):
-        output = BytesIO()
-        image.save(output, "PNG")
-        return output.getvalue()
-
-    picture = Image.effect_noise((640, 800), 60).convert("RGB")
-    quality = BasicQuality()
-    assert quality.refuse(encoded(picture)) is None
-    assert quality.refuse(encoded(picture.resize((200, 250)))) == "too_small"
-    assert quality.refuse(encoded(picture.point(lambda v: v // 8))) == "too_dark"
-    assert quality.refuse(encoded(picture.point(lambda v: 235 + v // 16))) == "too_bright"
-    assert quality.refuse(encoded(picture.filter(ImageFilter.GaussianBlur(12)))) == "blurry"
-
-
 def test_skipped_scores_are_explained_and_the_monitor_shows_counts_only(ready, caplog):
     caplog.set_level("INFO", logger="aevyra.photo_check.beta")
-    settings = configure(ready, FakeTransport([ok(), ok(base=1), ok(refusal="explicit")]))
+    settings = configure(ready, FakeTransport([ok(), ok(base=1), ok(refusal="explicit"), ok()]))
     accept(ready)
     submit(ready)
     flag = ready.switch.parent / "enabled"
@@ -239,11 +272,15 @@ def test_skipped_scores_are_explained_and_the_monitor_shows_counts_only(ready, c
     for event in events:
         if event["event"] == "photo_beta_skipped":
             assert set(event) == {"timestamp", "event", "reason"}
+    post(ready, f"{URL}/consent", CONSENT)
+    ready.model.scores = [4.0]
+    assert analyze(ready).status_code == 200
     summary = report(ready.sessions, settings, 7)
     assert summary["photos"] == {"passed_quality": 1, "below_quality": 1, "refused": 1}
     assert summary["gemini_checks"] == {"completed": 3}
     assert summary["v1_score_in_gemini_check"] is True
-    assert summary["standalone"] == {"auvylen-v1": "safeguards_pending"}
+    assert summary["v1_screenings"] == {"completed": 1}
+    assert summary["standalone"] == {"auvylen-v1": "ready"}
     text = json.dumps(summary)
     with ready.sessions() as session:
         for row in session.scalars(select(PhotoCheckAnalysis)):

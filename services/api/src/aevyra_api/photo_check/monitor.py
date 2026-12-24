@@ -20,12 +20,13 @@ from aevyra_api.config import Settings
 from aevyra_api.database import build_engine
 from aevyra_api.photo_check.models import PhotoCheckAnalysis, PhotoCheckBudgetDay
 from aevyra_api.photo_check.native import NATIVE_MODELS, NativeCheckService
-from aevyra_api.photo_check.service import PhotoCheckService
+from aevyra_api.photo_check.service import SCREENING, PhotoCheckService
 
 
 def report(sessions: sessionmaker[Session], settings: Settings, days: int) -> dict[str, object]:
     gemini = PhotoCheckService(sessions, settings)
     status: Counter[str] = Counter()
+    screenings: Counter[str] = Counter()
     failures: Counter[str] = Counter()
     photos: Counter[str] = Counter()
     with sessions() as session:
@@ -34,10 +35,11 @@ def report(sessions: sessionmaker[Session], settings: Settings, days: int) -> di
                 PhotoCheckAnalysis.status,
                 PhotoCheckAnalysis.failure_reason,
                 PhotoCheckAnalysis.result,
+                PhotoCheckAnalysis.prompt_version,
             ).where(PhotoCheckAnalysis.created_at >= now() - timedelta(days=days))
         )
-        for state, failure, result in rows:
-            status[state.lower()] += 1
+        for state, failure, result, prompt in rows:
+            (screenings if prompt == SCREENING else status)[state.lower()] += 1
             if failure:
                 failures[failure] += 1
             items = result.get("photos") if isinstance(result, dict) else None
@@ -54,13 +56,14 @@ def report(sessions: sessionmaker[Session], settings: Settings, days: int) -> di
         "days": days,
         "gemini": gemini.configuration(),
         "gemini_checks": dict(status),
+        "v1_screenings": dict(screenings),
         "gemini_failures": dict(failures),
         # Only "passed_quality" photos can carry the V1 score added to the Gemini check.
         "photos": dict(photos),
         "spent_today_usd": round((budget.spent_micro_usd if budget else 0) / 1_000_000, 4),
         "v1_score_in_gemini_check": attached.is_file(),
         "standalone": {
-            slug: NativeCheckService(sessions, settings, model).availability()
+            slug: NativeCheckService(sessions, settings, model, gemini).availability()
             for slug, model in NATIVE_MODELS.items()
         },
     }

@@ -19,7 +19,6 @@ from starlette.concurrency import run_in_threadpool
 from aevyra_api.commercial.state import DomainError
 from aevyra_api.photo_check.beta import add_beta_scores
 from aevyra_api.photo_check.native import NATIVE_MODELS, NativeCheckService
-from aevyra_api.photo_check.safeguards import REVIEWED
 from aevyra_api.photo_check.service import PhotoCheckService, prepare_photo
 from aevyra_api.preferences.images import MAX_REQUEST_BYTES, decode_image_bytes
 from aevyra_api.routes.accounts import CurrentUser, config, csrf, rate, sessions
@@ -95,7 +94,7 @@ async def analyze(request: Request, user: CurrentUser) -> PhotoCheckResult:
         provider_slots.release()
 
 
-# Standalone Auvylen models. Nothing below calls Gemini or uses its budget or quota.
+# Auvylen's own models. Gemini only screens the photos; no quota or Credits are used.
 native_slots = threading.BoundedSemaphore(2)
 
 
@@ -103,9 +102,7 @@ def native_service(request: Request, slug: str) -> NativeCheckService:
     model = NATIVE_MODELS.get(slug)
     if model is None:
         raise DomainError("Not found", 404)
-    # Only code can supply safeguards; tests replace them on the application state.
-    safeguards = getattr(request.app.state, "native_safeguards", REVIEWED)
-    return NativeCheckService(sessions(request), config(request), model, safeguards)
+    return NativeCheckService(sessions(request), config(request), model, service(request))
 
 
 @router.get("/models", response_model=list[PhotoModel])

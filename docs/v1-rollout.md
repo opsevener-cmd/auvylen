@@ -1,7 +1,11 @@
 # Auvylen V1: production check, rollout and rollback
 
-This covers the V1 score added to the Gemini check. Standalone V1 cannot be opened; see
-[photo-models.md](photo-models.md).
+V1 has two separate switches in `$PRIVATE_MODEL_ROOT/photo-check-beta`. Both need the rights check below.
+
+| File | Opens |
+| --- | --- |
+| `enabled` | The V1 score added to a Gemini check |
+| `standalone-enabled` | The Auvylen V1 page, screened by Gemini ([how it works](photo-models.md)) |
 
 ## Stop: confirm the rights first
 
@@ -49,15 +53,23 @@ A user also sees no score when Gemini itself fails, or when the photo is refused
 5. Confirm one `photo_beta_scored` line, then check memory again with `docker stats`.
 6. Look again after an hour and after a day. Typical scores should fall around 1.7 to 4.8.
 
+To open the Auvylen V1 page as well, after steps 1 and 2:
+
+```bash
+dc exec -T api sh -c 'touch "$PRIVATE_MODEL_ROOT/photo-check-beta/standalone-enabled"' </dev/null
+```
+
+Then run the monitor (`standalone` must say `ready`) and check one photo of yourself at `/photo-check/auvylen-v1`.
+
 Roll back if scores are often 5 to 7, `photo_beta_unavailable` appears, or the API restarts or stays above
 about 450 MB.
 
 ## Roll back
 
 ```bash
-dc exec -T api sh -c 'rm -f "$PRIVATE_MODEL_ROOT/photo-check-beta/enabled"' </dev/null
+dc exec -T api sh -c 'cd "$PRIVATE_MODEL_ROOT/photo-check-beta" && rm -f enabled standalone-enabled' </dev/null
 ```
 
-It takes effect on the next check. The Gemini result is unaffected. Run `dc restart api` to free the model's
+This turns both off. It takes effect on the next check. The Gemini result is unaffected. Run `dc restart api` to free the model's
 memory. If the release itself is faulty, set the previous `IMAGE_TAG` and run `dc up -d --wait`; the photo model
 release has no migration, so the database does not change.

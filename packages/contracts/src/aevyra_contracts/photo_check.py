@@ -160,17 +160,19 @@ class PhotoCheckResult(BaseModel):
     next_free_on: date | None
 
 
-# Standalone Auvylen models. Separate from the Gemini check: own consent, own switch, and
-# nothing is sent to Google.
-NATIVE_CONSENT_VERSION = "auvylen-native-v1"
+# Auvylen's own models: own consent and own switch. Gemini only screens each photo first; its
+# opinion never enters the score.
+NATIVE_CONSENT_VERSION = "auvylen-v1-screened-v1"
+# Screenings per account per UTC day. They are free but share the global Gemini budget.
+NATIVE_DAILY_LIMIT = 5
 ModelAvailability = Literal[
     "ready",
     "disabled",
     "not_configured",
     "paid_tier_unconfirmed",
     "paused",
-    # Local person, explicit-content, possible-minor and quality checks are not all in place.
-    "safeguards_pending",
+    # Gemini cannot screen photos right now, so nothing may be scored.
+    "screening_unavailable",
     "not_installed",
     "not_approved",
 ]
@@ -178,10 +180,7 @@ NativeRefusal = Literal[
     "no_person",
     "not_a_photo",
     "cannot_analyse",
-    "too_small",
-    "too_dark",
-    "too_bright",
-    "blurry",
+    "low_quality",
 ]
 
 
@@ -201,7 +200,7 @@ class PhotoModel(BaseModel):
 
 class NativeConsentRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    consent_version: Literal["auvylen-native-v1"]
+    consent_version: Literal["auvylen-v1-screened-v1"]
     adult_confirmed: Literal[True]
     processing_accepted: Literal[True]
 
