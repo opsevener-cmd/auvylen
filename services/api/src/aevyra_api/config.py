@@ -63,6 +63,11 @@ class Settings(BaseSettings):
     study_ai_import_enabled: bool = False
     study_external_import_enabled: bool = False
     study_real_collection_enabled: bool = False
+    # Separate, default-off gate for real sealed-holdout aggregate evaluation.
+    study_holdout_real_evaluation_enabled: bool = False
+    study_holdout_evaluation_review_reference: str | None = Field(
+        default=None, min_length=1, max_length=200
+    )
     study_collection_review_reference: str | None = Field(
         default=None, min_length=3, max_length=200
     )
@@ -119,6 +124,7 @@ class Settings(BaseSettings):
         "aesthetic_manifest_sha256",
         "gemini_api_key",
         "study_collection_review_reference",
+        "study_holdout_evaluation_review_reference",
         "stripe_secret_key",
         "stripe_webhook_secret",
         "stripe_return_url",
@@ -151,6 +157,11 @@ class Settings(BaseSettings):
             or not self.session_cookie_secure
         ):
             raise ValueError("Real study collection requires an explicit review reference")
+        if self.study_holdout_real_evaluation_enabled and (
+            not self.study_real_collection_enabled
+            or not (self.study_holdout_evaluation_review_reference or "").strip()
+        ):
+            raise ValueError("Real holdout evaluation requires a separate review")
         if self.native_preview_enabled and (
             self.api_environment not in {"development", "test"}
             or not self.research_mode

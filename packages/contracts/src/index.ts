@@ -210,3 +210,12 @@ export interface PhotoCheckResult {
 export interface StudyExternalHumanRating {photo_id: string; rater_code: string; score: number; scale: string}
 export interface StudyExternalHumanImport {idempotency_key: string; ratings: unknown[]; review_reference: string; rights_confirmed: true; independent_adult_humans_confirmed: true}
 export interface StudyExternalHumanImportResult {imported: number; updated: number; rejected: number; rejections: {row: number; reason: string}[]}
+
+/** Custodian-only immutable holdout evaluation commitments (no labels or portraits). */
+export interface HoldoutPlanPin {
+  idempotency_key: string; plan_sha256: string; candidate_manifest_sha256: string;
+}
+export interface HoldoutApproval extends HoldoutPlanPin {
+  seal_sha256: string; consent_sha256: string; consent_review_reference: string;
+  independence_review_reference: string; valid_until: string; reviewed_evaluation_only: true;
+}
