@@ -31,7 +31,7 @@ from aevyra_inference.native_data import Collection
 from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import func, select, text, update
-from test_credits import TestLimiter, csrf_headers, register
+from test_credits import PASSWORD, TestLimiter, csrf_headers, register
 from test_credits import credits as credits
 from test_studies import BASE, TEXT_EN, TEXT_ZH, key, setup
 
@@ -690,7 +690,11 @@ def test_postgres_full_campaign_and_evaluator_command(tmp_path, monkeypatch):
         }
         assert campaign.progress()["evaluation"]["stage"] == "registered"
         assert command("--preflight-only").returncode == 1
-        assert campaign.approve().status_code == 200
+        # Advance approval time without jumping the fixture beyond the fresh sign-in window.
+        assert (
+            campaign.approve(valid_until=(now() + timedelta(seconds=30)).isoformat()).status_code
+            == 200
+        )
         original = campaign.progress()["evaluation"]
         assert original["stage"] == "approved"
 
@@ -701,11 +705,19 @@ def test_postgres_full_campaign_and_evaluator_command(tmp_path, monkeypatch):
         assert campaign.progress()["evaluation"]["stage"] == "expired"
         expired = command("--preflight-only")
         assert expired.returncode == 1 and expired.stdout == b""
-        renewal = campaign.approve(renew=True, valid_until=(clock + timedelta(hours=1)).isoformat())
+        keeper = campaign.client("keeper")
+        login = keeper.post(
+            "/api/v1/auth/login",
+            json={"login_identifier": "rehearsal-keeper", "password": PASSWORD},
+            headers=csrf_headers(keeper),
+        )
+        assert login.status_code == 200, login.text
+        renewed_until = clock + timedelta(seconds=30)
+        renewal = campaign.approve(renew=True, valid_until=renewed_until.isoformat())
         assert renewal.status_code == 200, renewal.text
         current = campaign.progress()["evaluation"]
         assert current["stage"] == "approved"
-        assert datetime.fromisoformat(current["valid_until"]) == clock + timedelta(hours=1)
+        assert datetime.fromisoformat(current["valid_until"]) == renewed_until
         assert current["previous_approval_id"] == original["approval_id"]
         audit = campaign.get("keeper", "/audit").json()
         renewed = next(row for row in audit if row["action"] == holdout_control.RENEWED)
@@ -731,7 +743,7 @@ def test_postgres_full_campaign_and_evaluator_command(tmp_path, monkeypatch):
             started = select(func.count()).select_from(StudyAudit)
             started = started.where(StudyAudit.action == holdout_control.STARTED)
             assert session.scalar(started) == 1
-        clock += timedelta(hours=2)
+        clock = renewed_until + timedelta(seconds=1)
         environment["HOLDOUT_REHEARSAL_CLOCK"] = clock.isoformat()
         assert campaign.progress()["evaluation"]["stage"] == "completed"
         assert detail(
