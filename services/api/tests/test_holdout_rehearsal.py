@@ -9,7 +9,7 @@ import json
 import os
 import subprocess
 import sys
-from datetime import timedelta
+from datetime import datetime, timedelta
 from io import BytesIO
 from types import SimpleNamespace
 from urllib.parse import quote
@@ -21,6 +21,7 @@ from aevyra_api.commercial.models import now
 from aevyra_api.credits.models import User
 from aevyra_api.studies import holdout_control
 from aevyra_api.studies import holdout_evaluation as ev
+from aevyra_api.studies import service as studies_service
 from aevyra_api.studies.models import Assignment, Photo, Receipt, Study, StudyAudit
 from aevyra_contracts import studies as limits
 from aevyra_inference.extractors import BASELINE, dimension
@@ -244,7 +245,7 @@ class Campaign:
         path = f"/{self.study}/holdout-evaluation/plan"
         return self.post(by, path, {**key(), **self.pins})
 
-    def approve(self, by="keeper", **changes):
+    def approve(self, by="keeper", *, renew=False, **changes):
         body = {
             **key(),
             **self.pins,
@@ -256,7 +257,8 @@ class Campaign:
             "reviewed_evaluation_only": True,
             **changes,
         }
-        return self.post(by, f"/{self.study}/holdout-evaluation/approve", body)
+        action = "renew" if renew else "approve"
+        return self.post(by, f"/{self.study}/holdout-evaluation/{action}", body)
 
     def evaluate(self, **options):
         seal = self.view("owner")["seal_sha256"] or self.seal
@@ -317,14 +319,14 @@ def full_rehearsal(campaign):
     assert sorted(count for _, count in primary) == [5] * 30
     assert repeats == 30
     campaign.seal_holdout()
-    assert campaign.approve().status_code == 200
-    ready = campaign.evaluate(preflight=True)
-    assert (ready["photos"], ready["subjects"], ready["primary_ratings"]) == (30, 30, 150)
 
 
 def test_full_size_campaign_reaches_a_sealed_aggregate(credits, tmp_path):
     campaign = Campaign(credits, tmp_path, raters=5, retention=90)
     full_rehearsal(campaign)
+    assert campaign.approve().status_code == 200
+    ready = campaign.evaluate(preflight=True)
+    assert (ready["photos"], ready["subjects"], ready["primary_ratings"]) == (30, 30, 150)
     report = campaign.evaluate()
     assert (report["photos"], report["subjects"], report["primary_ratings"]) == (30, 30, 150)
     for flag in ("release_eligible", "commercial_clearance", "consumer_enabled"):
@@ -460,7 +462,7 @@ def test_sealing_is_final_and_evaluation_needs_custody_approval(small):
     assert c.approve(consent_review_reference="[REFERENCE]").status_code == 422
     assert c.progress()["evaluation"]["stage"] == "registered"
     assert c.approve().status_code == 200
-    # One approval only: it cannot be renewed or replaced.
+    # Initial approval cannot be replaced through the approve route.
     assert detail(c.approve())[1] == "holdout_evaluation_already_committed"
     state = c.progress("owner")
     assert state["evaluation"]["stage"] == "approved" and state["seal_broken"] is False
@@ -616,7 +618,7 @@ def test_plan_must_come_first_and_limits_match(credits, tmp_path, monkeypatch):
 
 
 @pytest.mark.integration
-def test_postgres_full_campaign_and_evaluator_command(tmp_path):
+def test_postgres_full_campaign_and_evaluator_command(tmp_path, monkeypatch):
     """The same 30-person campaign on PostgreSQL, then the real command in a new process."""
     from aevyra_api.config import Settings
     from aevyra_api.main import create_app
@@ -634,9 +636,14 @@ def test_postgres_full_campaign_and_evaluator_command(tmp_path):
             schema = session.scalar(text("SELECT current_schema()"))
         # The command's own main(), pointed at this test's randomized schema.
         launcher = (
-            "import sys; from sqlalchemy import event; "
-            "from aevyra_api.studies import holdout_evaluation as ev; make = ev.build_engine\n"
+            "import os, sys; from datetime import datetime; from sqlalchemy import event; "
+            "from aevyra_api.studies import holdout_control, holdout_evaluation as ev; "
+            "make = ev.build_engine\n"
+            "if clock := os.environ.get('HOLDOUT_REHEARSAL_CLOCK'):\n"
+            "    ev.now = holdout_control.now = lambda: datetime.fromisoformat(clock)\n"
             "def build(settings):\n"
+            "    if '--readiness-only' in sys.argv:\n"
+            "        raise AssertionError('Readiness must not open the study database')\n"
             "    engine = make(settings)\n"
             "    @event.listens_for(engine, 'connect')\n"
             "    def path(connection, _):\n"
@@ -663,7 +670,7 @@ def test_postgres_full_campaign_and_evaluator_command(tmp_path):
                     "-c",
                     launcher,
                     *("--mode", mode, "--plan-sha256", campaign.pins["plan_sha256"]),
-                    *("--seal-sha256", campaign.seal),
+                    *(() if "--readiness-only" in extra else ("--seal-sha256", campaign.seal)),
                     *("--candidate-dir", str(campaign.candidate_dir), *extra),
                 ],
                 input=campaign.plan_bytes,
@@ -672,6 +679,42 @@ def test_postgres_full_campaign_and_evaluator_command(tmp_path):
                 cwd=tmp_path,
                 timeout=300,
             )
+
+        technical = command("--readiness-only")
+        assert technical.returncode == 0, technical.stderr.decode()[-500:]
+        assert json.loads(technical.stdout) == {
+            "status": "technical_ready",
+            "candidate_manifest_sha256": campaign.pins["candidate_manifest_sha256"],
+            "authorization_checked": False,
+            "fixture_only": True,
+        }
+        assert campaign.progress()["evaluation"]["stage"] == "registered"
+        assert command("--preflight-only").returncode == 1
+        assert campaign.approve().status_code == 200
+        original = campaign.progress()["evaluation"]
+        assert original["stage"] == "approved"
+
+        clock = datetime.fromisoformat(original["valid_until"]) + timedelta(seconds=1)
+        monkeypatch.setattr(holdout_control, "now", lambda: clock)
+        monkeypatch.setattr(studies_service, "now", lambda: clock)
+        environment["HOLDOUT_REHEARSAL_CLOCK"] = clock.isoformat()
+        assert campaign.progress()["evaluation"]["stage"] == "expired"
+        expired = command("--preflight-only")
+        assert expired.returncode == 1 and expired.stdout == b""
+        renewal = campaign.approve(renew=True, valid_until=(clock + timedelta(hours=1)).isoformat())
+        assert renewal.status_code == 200, renewal.text
+        current = campaign.progress()["evaluation"]
+        assert current["stage"] == "approved"
+        assert datetime.fromisoformat(current["valid_until"]) == clock + timedelta(hours=1)
+        assert current["previous_approval_id"] == original["approval_id"]
+        audit = campaign.get("keeper", "/audit").json()
+        renewed = next(row for row in audit if row["action"] == holdout_control.RENEWED)
+        assert renewed["id"] == current["approval_id"]
+        assert renewed["details"]["previous_approval_id"] == original["approval_id"]
+        owner_state = campaign.progress("owner")["evaluation"]
+        assert owner_state["valid_until"] == current["valid_until"]
+        assert owner_state["approval_id"] is None and owner_state["previous_approval_id"] is None
+        assert campaign.get("owner", "/audit").status_code == 403
 
         refused = command(mode="real")
         assert refused.returncode == 1 and refused.stdout == b""
@@ -688,7 +731,15 @@ def test_postgres_full_campaign_and_evaluator_command(tmp_path):
             started = select(func.count()).select_from(StudyAudit)
             started = started.where(StudyAudit.action == holdout_control.STARTED)
             assert session.scalar(started) == 1
+        clock += timedelta(hours=2)
+        environment["HOLDOUT_REHEARSAL_CLOCK"] = clock.isoformat()
+        assert campaign.progress()["evaluation"]["stage"] == "completed"
+        assert detail(
+            campaign.approve(renew=True, valid_until=(clock + timedelta(hours=1)).isoformat())
+        ) == (409, "holdout_evaluation_attempted")
+        assert command().returncode == 1
         assert campaign.post("person-0", f"/{campaign.study}/withdraw").status_code == 200
+        assert campaign.progress()["seal_broken"] is True
         late = command()
         assert late.returncode == 1 and late.stdout == b""
         base.client.close()

@@ -228,10 +228,13 @@ class HoldoutEvaluationState(Strict):
 
     # False when this server refuses evaluation commitments for this study.
     available: bool
-    stage: Literal["none", "registered", "approved", "started", "completed"]
+    stage: Literal["none", "registered", "approved", "expired", "started", "completed"]
     plan_sha256: str | None = None
     candidate_manifest_sha256: str | None = None
     valid_until: datetime | None = None
+    # Audit references are visible only to the custodian.
+    approval_id: UUID | None = None
+    previous_approval_id: UUID | None = None
 
 
 class HoldoutProgress(Strict):

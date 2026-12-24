@@ -435,17 +435,51 @@ test("holdout campaign: custodian guidance, independent joining, private progres
   await expect(page.getByText("Study action saved.", {exact: true})).toBeVisible();
   await custodian.getByRole("button", {name: "Refresh study status", exact: true}).click();
   await custodian.getByRole("button", {name: "Seal closed holdout", exact: true}).click();
-  await expect(custodian.getByText("Next: approve the evaluation below, but only when the operator is ready to run it. An approval cannot be renewed.", {exact: true})).toBeVisible();
-  await custodian.getByLabel("Consent review reference", {exact: true}).fill("generated-review");
-  await custodian.getByLabel("Independence review reference", {exact: true}).fill("generated-review");
+  await expect(custodian.getByText("Next: approve the evaluation below after the operator checks technical readiness.", {exact: true})).toBeVisible();
   await expect(custodian.getByRole("button", {name: "Approve one evaluation", exact: true})).toBeDisabled();
+  const endpoint = `/api/v1/research/studies/${study}`;
+  const view = async (api: APIRequestContext) => (await api.get(endpoint)).json();
+  const sealed = await view(keeper.request);
+  // Submit a short-lived approval through the real proxy so expiry uses the API clock.
+  const approval = await post(keeper.request, `${endpoint}/holdout-evaluation/approve`, {
+    ...command(),
+    plan_sha256: "a".repeat(64),
+    candidate_manifest_sha256: "b".repeat(64),
+    seal_sha256: sealed.seal_sha256,
+    consent_sha256: sealed.consent.sha256,
+    consent_review_reference: "generated-review",
+    independence_review_reference: "generated-review",
+    valid_until: new Date(Date.now() + 5000).toISOString(),
+    reviewed_evaluation_only: true,
+  });
+  expect(approval.status()).toBe(200);
+  await expect.poll(async () => (await view(keeper.request)).holdout_progress.evaluation.stage,
+    {timeout: 15000}).toBe("expired");
+  const expired = (await view(keeper.request)).holdout_progress.evaluation;
+  await custodian.getByRole("button", {name: "Refresh study status", exact: true}).click();
+  await expect(custodian.getByText("The custody approval has expired.", {exact: true})).toBeVisible();
+  await expect(custodian.getByRole("button", {name: "Approve one evaluation", exact: true})).toHaveCount(0);
+  await expect(custodian.getByRole("button", {name: "Renew evaluation approval", exact: true})).toBeDisabled();
+  await custodian.getByLabel("Consent review reference", {exact: true}).fill("generated-renewal-review");
+  await custodian.getByLabel("Independence review reference", {exact: true}).fill("generated-renewal-review");
   await custodian.getByLabel("I checked the consent and independence evidence, and the operator is ready to run the evaluation now.", {exact: true}).check();
-  await custodian.getByRole("button", {name: "Approve one evaluation", exact: true}).click();
-  await expect(custodian.getByText("The custodian has approved one evaluation.", {exact: true})).toBeVisible();
+  await custodian.getByRole("button", {name: "Renew evaluation approval", exact: true}).click();
+  await expect(custodian.getByText("The custodian renewed approval for the same evaluation.", {exact: true})).toBeVisible();
+  const renewed = (await view(keeper.request)).holdout_progress.evaluation;
+  expect(renewed.stage).toBe("approved");
+  expect(renewed.previous_approval_id).toBe(expired.approval_id);
+  expect(renewed.approval_id).not.toBe(expired.approval_id);
+  expect(Date.parse(renewed.valid_until)).toBeGreaterThan(Date.parse(expired.valid_until));
+  const evaluation = custodian.getByRole("region", {name: "Sealed evaluation"});
+  await expect(evaluation.locator("time")).toHaveAttribute("datetime", renewed.valid_until);
+  await expect(evaluation.getByText(expired.approval_id, {exact: true})).toBeVisible();
+  await custodian.getByRole("button", {name: "Review study audit", exact: true}).click();
+  await expect(custodian.getByRole("row").filter({hasText: "Holdout approval renewed"})).toContainText(renewed.approval_id);
   // The Owner can follow the stage but has no evaluation controls.
   await page.getByRole("button", {name: "Refresh study status", exact: true}).click();
   await expect(page.getByText("The custodian has approved one evaluation.", {exact: true})).toBeVisible();
-  await expect(page.getByRole("button", {name: "Approve one evaluation", exact: true})).toHaveCount(0);
+  await expect(page.getByRole("button", {name: /Approve one evaluation|Renew evaluation approval/})).toHaveCount(0);
+  await expect(page.getByText(renewed.approval_id, {exact: true})).toHaveCount(0);
   for (const view of [page, custodian, participant]) expect(await view.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   if (process.env.AUVYLEN_STUDY_VISUAL_DIR) await custodian.screenshot({path: path.join(process.env.AUVYLEN_STUDY_VISUAL_DIR, "holdout-custodian-mobile.png"), fullPage: true, animations: "disabled"});
   await custodian.getByRole("button", {name: "中文", exact: true}).click();

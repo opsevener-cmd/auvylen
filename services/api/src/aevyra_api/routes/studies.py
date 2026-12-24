@@ -518,6 +518,7 @@ def study_audit(study_id: UUID, request: Request, user: CurrentUser) -> list[dic
         data.manager(session, study, user)
         return [
             {
+                "id": str(row.id),
                 "action": row.action,
                 "actor_ref": row.actor_ref,
                 "created_at": row.created_at.isoformat(),

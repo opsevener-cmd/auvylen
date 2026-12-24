@@ -156,17 +156,15 @@ and upload again, and it must be rated again. So settle the consent before the f
 
 ## Approving the evaluation
 
-**An approval works once, lasts under 24 hours and cannot be renewed.** If it runs out, the
-holdout can never be evaluated. The evaluator's preflight check also needs the approval first,
-so prepare everything else beforehand.
-
-1. Operator: confirm that the plan file, the candidate folder and the extractor are on the server,
-   and that both fingerprints match. Leave real collection switched on until the evaluation has
-   finished; switching it off also blocks the evaluator.
-2. Custodian: check the consent and independence evidence. Choose a time when the operator is
-   ready, then approve under **Sealed evaluation**.
-3. Operator: run the preflight at once, then the single evaluation, as described in
-   [sealed-holdout-evaluation.md](sealed-holdout-evaluation.md#operator-interface).
+1. Operator: run `--readiness-only` before requesting custody approval. It checks the pinned plan,
+   candidate and extractor with generated pixels and without accessing the holdout.
+   [Evaluator commands](sealed-holdout-evaluation.md#operator-interface)
+2. Custodian: check the consent and independence evidence, then approve under **Sealed evaluation**.
+   The approval ends within 24 hours and cannot extend portrait retention.
+3. Operator: run authorized preflight, then the single evaluation. If the approval expires before
+   an attempt starts, the custodian can sign in freshly and renew it for the same plan, candidate,
+   seal and consent. The panel shows the latest expiry and the custodian can trace the new approval
+   to its predecessor in the audit. A broken seal or any attempted evaluation blocks renewal.
 4. Custodian: read the aggregate report in the study audit. It never authorizes a release.
 
 ## Withdrawal and problems

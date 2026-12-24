@@ -48,9 +48,9 @@ Limits are now defined once and shared by collection and evaluation.
 
 ## Known limits, not changed here
 
-- **The approval is fragile.** The preflight check needs the approval first, and the approval lasts
-  under 24 hours and cannot be renewed. A small setup mistake could therefore cost the whole
-  holdout. Recommended before real use: allow the preflight before approval.
+- The original rehearsal required approval before technical checks and had no renewal path.
+  The consolidated workflow adds a generated-image readiness check before approval and auditable
+  renewal of expired approvals for an unchanged holdout before any attempt is claimed.
 - **A crash after the evaluation starts is final.** This is deliberate, to prevent repeated tries.
 - **The evaluator reports only an error type**, which protects privacy but makes faults hard to find.
 - **The audit page shows the latest 100 entries.** A full campaign creates several hundred, so
@@ -62,7 +62,7 @@ Limits are now defined once and shared by collection and evaluation.
 
 - [ ] PRs #49 and #50 and this one are reviewed, merged and deployed.
 - [ ] The fixture rehearsal in the [runbook](holdout-campaign.md#rehearsal-with-fixtures) passes on the server.
-- [ ] The preflight order is changed, or the risk is accepted in writing.
+- [ ] The operator verifies technical readiness before requesting approval.
 - [ ] A real candidate and its plan are frozen, with permissions reviewed.
 - [ ] The real DINOv2 extractor is rehearsed with generated images on comparable hardware. This
   rehearsal used only the built-in colour and texture features.

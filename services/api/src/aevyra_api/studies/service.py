@@ -493,7 +493,7 @@ class Studies:
     def seal_digest(
         self, session: Session, study: Study, rows: list[tuple[Photo, list[Assignment]]]
     ) -> str:
-        """The exact commitment that the sealed evaluator recomputes independently."""
+        """Shared commitment for sealing, status checks, approval and evaluation."""
 
         def person(member_id: UUID | None) -> str:
             return str(cast(Member, session.get(Member, member_id)).person_id)
@@ -528,7 +528,9 @@ class Studies:
         if not study.fixture_only and records(session, study, REGISTERED) is None:
             raise DomainError("study_evaluation_plan_required", 409)
 
-    def evaluation_state(self, session: Session, study: Study) -> HoldoutEvaluationState:
+    def evaluation_state(
+        self, session: Session, study: Study, *, include_audit: bool
+    ) -> HoldoutEvaluationState:
         from aevyra_api.studies import holdout_control as control
 
         try:
@@ -536,30 +538,39 @@ class Studies:
             available = True
         except DomainError:
             available = False
-        stages: tuple[
-            tuple[Literal["registered", "approved", "started", "completed"], str], ...
-        ] = (
-            ("registered", control.REGISTERED),
-            ("approved", control.APPROVED),
-            ("started", control.STARTED),
-            ("completed", control.COMPLETED),
+        plan = control.records(session, study, control.REGISTERED)
+        approval = control.current_approval(session, study)
+        valid_until = (
+            datetime.fromisoformat(str(approval.details["valid_until"])) if approval else None
         )
-        found = {name: control.records(session, study, action) for name, action in stages}
-        plan, approval = found["registered"], found["approved"]
+        stage: Literal["none", "registered", "approved", "expired", "started", "completed"]
+        if control.records(session, study, control.COMPLETED):
+            stage = "completed"
+        elif control.records(session, study, control.STARTED):
+            stage = "started"
+        elif valid_until is not None:
+            stage = "expired" if valid_until <= now() else "approved"
+        else:
+            stage = "registered" if plan else "none"
+        previous_id = (
+            approval.details.get("previous_approval_id") if approval and include_audit else None
+        )
         # Never copies the report: only the custodian's audit holds it.
         return HoldoutEvaluationState(
             available=available,
-            stage=next((name for name, _ in reversed(stages) if found[name]), "none"),
+            stage=stage,
             plan_sha256=None if plan is None else str(plan.details["plan_sha256"]),
             candidate_manifest_sha256=None
             if plan is None
             else str(plan.details["candidate_manifest_sha256"]),
-            valid_until=None
-            if approval is None
-            else datetime.fromisoformat(str(approval.details["valid_until"])),
+            valid_until=valid_until,
+            approval_id=approval.id if approval and include_audit else None,
+            previous_approval_id=UUID(previous_id) if isinstance(previous_id, str) else None,
         )
 
-    def holdout_progress(self, session: Session, study: Study) -> HoldoutProgress:
+    def holdout_progress(
+        self, session: Session, study: Study, *, include_audit: bool
+    ) -> HoldoutProgress:
         """Aggregate counts for the Owner and custodian; the same eligibility rule as sealing."""
         from aevyra_api.studies.exports import current_consent, eligible, open_account
 
@@ -631,7 +642,7 @@ class Studies:
             # Also true before the worker removes an expired portrait, or if an account closed.
             seal_broken=study.sealed_at is not None
             and study.seal_sha256 != self.seal_digest(session, study, rows),
-            evaluation=self.evaluation_state(session, study),
+            evaluation=self.evaluation_state(session, study, include_audit=include_audit),
             earliest_expiry=min((aware(p.expires_at) for p in approved), default=None),
         )
 
@@ -843,7 +854,7 @@ class Studies:
             can_manage=manages,
             can_administer=admin,
             is_custodian=study.custodian_id == user.id,
-            holdout_progress=self.holdout_progress(session, study)
+            holdout_progress=self.holdout_progress(session, study, include_audit=manages)
             if study.partition == "holdout" and (admin or manages)
             else None,
             revision=study.revision,

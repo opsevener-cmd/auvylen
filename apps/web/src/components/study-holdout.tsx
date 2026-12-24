@@ -4,7 +4,7 @@ import {useState} from "react";
 import {useI18n} from "./i18n/provider";
 import {accountRequest} from "@/lib/account-api";
 import {studiesPath as base, studySavedSchema} from "@/lib/studies-api";
-import {canApproveEvaluation, canRegisterPlan, custodianNext, evaluationStatus} from "@/lib/study-holdout";
+import {canApproveEvaluation, canRenewEvaluation, canRegisterPlan, custodianNext, evaluationStatus} from "@/lib/study-holdout";
 
 export function CustodianSteps({study}: {study: CollectionStudy}) {
   const {t} = useI18n();
@@ -56,27 +56,35 @@ export function HoldoutEvaluationPanel({study, run}: {study: CollectionStudy; ru
   if (!e) return null;
   const path = `${base}/${study.id}/holdout-evaluation`;
   const register = () => accountRequest(`${path}/plan`, studySavedSchema, {idempotency_key: crypto.randomUUID(), plan_sha256: plan.trim(), candidate_manifest_sha256: candidate.trim()});
-  const approve = () => accountRequest(`${path}/approve`, studySavedSchema, {idempotency_key: crypto.randomUUID(), plan_sha256: e.plan_sha256, candidate_manifest_sha256: e.candidate_manifest_sha256,
+  const renewing = canRenewEvaluation(study);
+  const approve = async () => {
+    await accountRequest(`${path}/${renewing ? "renew" : "approve"}`, studySavedSchema, {idempotency_key: crypto.randomUUID(), plan_sha256: e.plan_sha256, candidate_manifest_sha256: e.candidate_manifest_sha256,
     seal_sha256: study.seal_sha256, consent_sha256: study.consent?.sha256, consent_review_reference: consentReview, independence_review_reference: independence,
     valid_until: new Date(Date.now() + hours * 3600_000).toISOString(), reviewed_evaluation_only: true});
+    setReady(false);
+    setConsentReview("");
+    setIndependence("");
+  };
   return <section className="study-panel" aria-labelledby="holdout-evaluation-heading">
     <h3 id="holdout-evaluation-heading">{t("Sealed evaluation")}</h3>
     <p className="mt-4 font-semibold">{t(evaluationStatus(study))}</p>
     {e.plan_sha256 && <p className="mt-3 text-sm break-all">{t("Plan SHA-256")}: <code>{e.plan_sha256}</code></p>}
     {e.candidate_manifest_sha256 && <p className="mt-2 text-sm break-all">{t("Candidate manifest SHA-256")}: <code>{e.candidate_manifest_sha256}</code></p>}
-    {e.stage === "approved" && e.valid_until && <p className="mt-3 text-sm">{t("The approval ends at {time}.", {time: new Date(e.valid_until).toLocaleString(locale)})}</p>}
+    {e.valid_until && <p className="mt-3 text-sm">{t("Latest approval expiry")} <time dateTime={e.valid_until}>{new Date(e.valid_until).toLocaleString(locale)}</time></p>}
+    {e.approval_id && <p className="mt-2 text-sm break-all">{t("Approval audit reference")} <code>{e.approval_id}</code></p>}
+    {e.previous_approval_id && <p className="mt-2 text-sm break-all">{t("Previous approval audit reference")} <code>{e.previous_approval_id}</code></p>}
     {canRegisterPlan(study) && <form className="study-form mt-5" onSubmit={event => {event.preventDefault(); if (confirm(t("Register this plan permanently? It can never be replaced."))) void run(register);}}>
       <p className="text-sm">{t("Check the private plan yourself, then enter its two fingerprints. Never paste the plan itself.")}</p>
       <label>{t("Plan SHA-256")}<input value={plan} onChange={event => setPlan(event.target.value)} pattern={digest} title={t("64 characters: digits and lower-case letters a to f")} autoComplete="off" spellCheck={false} required /></label>
       <label>{t("Candidate manifest SHA-256")}<input value={candidate} onChange={event => setCandidate(event.target.value)} pattern={digest} title={t("64 characters: digits and lower-case letters a to f")} autoComplete="off" spellCheck={false} required /></label>
       <button className="button-primary">{t("Register evaluation plan")}</button>
     </form>}
-    {canApproveEvaluation(study) && <form className="study-form mt-5" onSubmit={event => {event.preventDefault(); if (confirm(t("Approve the only evaluation of this holdout? This cannot be repeated or renewed."))) void run(approve);}}>
+    {(canApproveEvaluation(study) || renewing) && <form className="study-form mt-5" onSubmit={event => {event.preventDefault(); if (confirm(t(renewing ? "Renew approval for the same sealed evaluation?" : "Approve one evaluation of this sealed holdout?"))) void run(approve);}}>
       <label>{t("Consent review reference")}<input value={consentReview} onChange={event => setConsentReview(event.target.value)} minLength={3} maxLength={200} required /></label>
       <label>{t("Independence review reference")}<input value={independence} onChange={event => setIndependence(event.target.value)} minLength={3} maxLength={200} required /></label>
       <label>{t("Approval length in hours (1–23)")}<input type="number" min={1} max={23} value={hours || ""} onChange={event => setHours(event.target.valueAsNumber || 0)} required /></label>
       <label className="flex items-start gap-3"><input type="checkbox" checked={ready} onChange={event => setReady(event.target.checked)} /><span>{t("I checked the consent and independence evidence, and the operator is ready to run the evaluation now.")}</span></label>
-      <button className="button-primary" disabled={!ready}>{t("Approve one evaluation")}</button>
+      <button className="button-primary" disabled={!ready}>{t(renewing ? "Renew evaluation approval" : "Approve one evaluation")}</button>
     </form>}
   </section>;
 }

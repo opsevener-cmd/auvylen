@@ -29,7 +29,8 @@ export function custodianNext(study: CollectionStudy): string {
     : "Read the consent below and accept it as custodian. The Owner can then open collection.";
   if (p?.seal_broken) return "The seal is no longer valid because some of its data is no longer available. Do not evaluate it. It cannot be resealed; start a new study if you need a replacement.";
   if (study.status === "SEALED") {
-    if (p?.evaluation.stage === "registered" && p.evaluation.available) return "Next: approve the evaluation below, but only when the operator is ready to run it. An approval cannot be renewed.";
+    if (p?.evaluation.stage === "registered" && p.evaluation.available) return "Next: approve the evaluation below after the operator checks technical readiness.";
+    if (canRenewEvaluation(study)) return "The approval expired. Review consent and independence again before renewing it below.";
     if (p?.evaluation.stage === "completed") return "The evaluation is finished. Its aggregate report is in the study audit below.";
     return "This holdout is sealed. Keep a copy of the seal below outside this server.";
   }
@@ -51,10 +52,18 @@ export function canRegisterPlan(study: CollectionStudy): boolean {
     && ["DRAFT", "PAUSED", "OPEN"].includes(study.status) && study.photo_count === 0;
 }
 
-export function canApproveEvaluation(study: CollectionStudy): boolean {
+function canCommitApproval(study: CollectionStudy, stage: "registered" | "expired"): boolean {
   const p = study.holdout_progress;
   return study.can_manage && study.status === "SEALED" && !!study.seal_sha256 && !!study.consent && !!p
-    && !p.seal_broken && p.evaluation.available && p.evaluation.stage === "registered";
+    && !p.seal_broken && p.evaluation.available && p.evaluation.stage === stage;
+}
+
+export function canApproveEvaluation(study: CollectionStudy): boolean {
+  return canCommitApproval(study, "registered");
+}
+
+export function canRenewEvaluation(study: CollectionStudy): boolean {
+  return canCommitApproval(study, "expired");
 }
 
 /** Where the evaluation stands. Never a result. */
@@ -63,7 +72,10 @@ export function evaluationStatus(study: CollectionStudy): string {
   const stage = p?.evaluation.stage;
   if (stage === "completed") return "The one evaluation of this holdout is finished.";
   if (stage === "started") return "An evaluation has started. If it stopped early, it cannot be repeated on this holdout.";
-  if (stage === "approved") return "The custodian has approved one evaluation.";
+  if (stage === "expired") return "The custody approval has expired.";
+  if (stage === "approved") return p?.evaluation.previous_approval_id
+    ? "The custodian renewed approval for the same evaluation."
+    : "The custodian has approved one evaluation.";
   if (stage === "registered") return "The evaluation plan is registered and cannot be changed.";
   if (!p?.evaluation.available) return "This server cannot record an evaluation plan for this study. A fixture rehearsal can continue, but it cannot be evaluated here.";
   return study.photo_count > 0 || !["DRAFT", "PAUSED", "OPEN"].includes(study.status)

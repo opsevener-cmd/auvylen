@@ -1,7 +1,5 @@
 """Authenticated custody approvals for an aggregate-only sealed holdout evaluation."""
 
-import hashlib
-import json
 import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -234,8 +232,6 @@ def live_entries(
         return p.id
 
     entries = []
-    photo_commitment: list[tuple[object, ...]] = []
-    rating_commitment: list[tuple[object, ...]] = []
     seen_photos: set[str] = set()
     for p, votes in rows:
         if (
@@ -255,17 +251,6 @@ def live_entries(
             raise ValueError("Holdout photograph missing, expired, changed or not independent")
         seen_photos.add(p.sha256)
         subject = person(p.member_id, "contributor", p.consent_id)
-        photo_commitment.append(
-            (
-                str(p.id),
-                str(subject),
-                p.sha256,
-                p.artifact_sha256,
-                str(p.consent_id),
-                p.pose,
-                p.lighting,
-            )
-        )
         raters: set[UUID] = set()
         values = []
         for vote in votes:
@@ -281,9 +266,6 @@ def live_entries(
                 raise ValueError("Holdout independent primary rating unavailable")
             raters.add(rater)
             values.append(vote.score)
-            rating_commitment.append(
-                (str(vote.id), str(vote.photo_id), str(rater), vote.score, str(vote.consent_id))
-            )
         if len(raters) < min_raters(data.settings, study):
             raise ValueError("Holdout rating floor")
         entries.append(
@@ -297,14 +279,7 @@ def live_entries(
                 aware(p.expires_at),
             )
         )
-    # Keep byte-for-byte parity with Studies.action("seal") on this schema.
-    commitment = {
-        "study": str(study.id),
-        "revision": study.revision,
-        "photos": photo_commitment,
-        "ratings": rating_commitment,
-    }
-    if hashlib.sha256(json.dumps(commitment, sort_keys=True).encode()).hexdigest() != seal:
+    if data.seal_digest(session, study, rows) != seal:
         raise ValueError("Live holdout no longer matches its exact seal")
     if len({e.subject for e in entries}) < (
         FIXTURE_MIN_SUBJECTS if study.fixture_only else REAL_MIN_SUBJECTS
@@ -338,10 +313,10 @@ def authorize(
             or plan.details.get("plan_sha256") != body.plan_sha256
             or plan.details.get("candidate_manifest_sha256") != body.candidate_manifest_sha256
             or aware(plan.created_at) >= aware(study.sealed_at)
-            or records(session, study, STARTED) is not None
-            or records(session, study, COMPLETED) is not None
         ):
             raise DomainError("holdout_evaluation_not_committed", 409)
+        if records(session, study, STARTED) or records(session, study, COMPLETED):
+            raise DomainError("holdout_evaluation_attempted", 409)
         current = now()
         if not current < body.valid_until <= current + timedelta(hours=24):
             raise DomainError("holdout_evaluation_expiry_or_size", 409)
