@@ -1,0 +1,33 @@
+# V1.1 development evaluation
+
+V1.1 evaluates whether a new human-trained regression head improves agreement with the Test1 human panel. The product scale stays 1–7. The existing model, Gemini screening, thresholds, and serving flags are outside the candidate path.
+
+## What the V1 audit establishes
+
+- **Known serving path.** The pinned Xenova CLIP ViT-B/32 quantized ONNX graph consumes one EXIF-oriented RGB portrait. Preprocessing resizes the short edge to 224 with bicubic interpolation, center-crops with integer offsets and uses CLIP normalization and float32 NCHW. The 512-dimensional image embedding is L2 normalized before applying the affine ridge head. The file contains calibrated coefficients and intercept. Serving clips once at 1 and 7. [Serving code](../services/inference/src/aevyra_inference/photo_ridge.py)
+- **Missing training evidence.** The original trainer, its input manifest, per-source labels, subject split, scale transforms and calibration fit are absent from this checkout. Documentation names London, Canada and synthetic training material and cites an aggregate range. Neither that range nor the filename establishes the target scale. Obtain the original training manifest and code, and compare the rating instruments, preprocessing, normalization, grouped splits and whether calibration used unseen subjects before asserting a historical mismatch. [Artifact staging and checks](photo-check.md#operator-checks-and-live-switch)
+- **Test1 target.** The runner selects verified primary human votes under the reviewed private roster. It requires the original 1–5 instrument, averages the approved independent votes per image, and maps the mean by `1 + 1.5 × (mean − 1)`. This fixes the two endpoints for comparison and assumes evenly spaced anchors. It does not establish that the historical V1 panel measured the same thing. External and AI annotations are outside the training reader.
+- **Ranking versus scale.** A positive affine mapping preserves order. Clipping can create ties. PR #57's fixed scale hypothesis is a diagnostic for systematic scale error. The comparison here uses the actual pinned V1 prediction and prioritizes ranking when selecting candidate fits.
+
+## Comparison
+
+For each of three repeated five-fold subject splits, all images of a subject stay together across the outer validation boundary. Within each outer training fold, a separate five-fold subject split selects encoder, kernel and positive penalty by mean within-fold Spearman on raw predictions. Product-scale MAE breaks metric ties. Further ties prefer linear ridge and stronger regularization. Input order is fixed by photo digest and grouping uses the existing deterministic subject splitter.
+
+CLIP is the first candidate encoder. DINOv2 can compete only after a separate approved review of the same roster. Both are frozen. Standardization is fit on each training fold, and linear and RBF kernel ridge share the same penalty grid. This is sized for 60–300 reviewed portraits and runs on CPU. A GPU is unnecessary for these fits.
+
+Report Pearson, tie-aware Spearman, MAE and RMSE for the pinned V1 and the selected V1.1 procedure over the same pooled held predictions in each repeat. Both headline outputs are clipped to the 1–7 product scale. Raw Spearman is reported separately to expose ties from clipping. The original V1 may have been exposed to some Test1 subjects, so this comparison is development evidence with unknown historical overlap. The suggested full-development recipe is derived separately and carries no additional performance estimate.
+
+## Run in the authorized private research environment
+
+Use the existing [Test1 authorization procedure](phase7a/legacy-study-reuse.md) with the exact review scope for V1 evaluation and V1.1 development. If comparing DINOv2, provide its own pinned review covering the same portrait, rater and vote roster. Both reviews must be current. Keep references, images, individual votes and weights in the authorized environment. The runner checks live eligibility before reads, between extraction batches, at each outer fold and before it returns aggregate results. It verifies the V1 head and graph pins without enabling serving.
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 uv run python -m aevyra_api.studies.v11_experiment \
+  --review-sha256 "$TEST1_V1_REVIEW_SHA256" < "$TEST1_V1_REVIEW"
+```
+
+To add DINOv2, supply both `--dinov2-review "$TEST1_DINOV2_REVIEW"` and `--dinov2-review-sha256 "$TEST1_DINOV2_REVIEW_SHA256"`. The aggregate report pins the reviews, exact V1 artifacts, and split. Photos, embeddings, weights and per-image predictions are not written. Give precedence to consent, retention and withdrawal checks if the run is refused.
+
+## Independent release validation
+
+Keep an independent custodian-held cohort outside Test1 and all development runs. Before any release evaluation, clear overlap with documented V1 and V1.1 training subjects, collect separate authorization, freeze the winning recipe and exact fitted artifact, and preregister the two models, scoring scale and metrics before the holdout opens. Block release if training overlap cannot be ruled out. The existing sealed evaluator is tied to its own candidate format and scale. It requires a separately reviewed compatibility change before it can evaluate these two product scorers on the same valid seal. This development runner cannot open or consume that holdout and grants no release clearance.

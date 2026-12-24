@@ -85,11 +85,14 @@ class PhotoRidge:
             str(path), sess_options=options, providers=["CPUExecutionProvider"]
         )
 
-    def predict(self, payload: bytes) -> float:
+    def embedding(self, payload: bytes) -> npt.NDArray[np.float64]:
         (output,) = self.session.run(["image_embeds"], {"pixel_values": pixels(payload)})
         if output.shape != (1, 512) or not output.any():
             raise ValueError("Invalid image embedding")
-        return self.head.predict(output[0])
+        return np.asarray(output[0], dtype=np.float64)
+
+    def predict(self, payload: bytes) -> float:
+        return self.head.predict(self.embedding(payload))
 
 
 @lru_cache(maxsize=1)

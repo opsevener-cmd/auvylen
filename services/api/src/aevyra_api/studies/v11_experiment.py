@@ -1,0 +1,189 @@
+"""Fit V1.1 development candidates in place with an explicitly reviewed Test1 roster."""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+from aevyra_contracts import EngineMetadata
+from aevyra_contracts.studies import STUDY_RATING_MAX
+from aevyra_inference.engine import EngineRegistry
+from aevyra_inference.extractors import DINOV2, create_extractor
+from aevyra_inference.photo_ridge import HEAD_SHA256, VERSION, VISION_SHA256, PhotoRidge
+from aevyra_inference.v11_experiment import evaluate
+from PIL import Image
+from sqlalchemy import Engine, text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from aevyra_api.commercial.state import DomainError
+from aevyra_api.config import Settings
+from aevyra_api.database import build_engine
+from aevyra_api.research.storage import PrivateArtifactStore
+from aevyra_api.studies.legacy_photo_experiment import (
+    MAX_EXPERIMENT_PHOTOS,
+    live_check,
+    read_material,
+)
+from aevyra_api.studies.migration_preflight import (
+    MAX_REVIEW_BYTES,
+    PrivateReview,
+    find_study,
+    reviewed_manifest,
+)
+
+
+def validate_reviews(review: PrivateReview, alternate: PrivateReview | None) -> None:
+    if review.experiment_encoder != VERSION or not review.encoder_review_reference:
+        raise ValueError("A reviewed pin for the exact V1 encoder and head is required")
+    if alternate is not None and (
+        alternate.experiment_encoder != DINOV2
+        or not alternate.encoder_review_reference
+        or alternate.source_id != review.source_id
+        or alternate.source_revision != review.source_revision
+        or alternate.portraits != review.portraits
+        or alternate.raters != review.raters
+    ):
+        raise ValueError("The alternate encoder needs a separate review of the same roster")
+
+
+def run(
+    engine: Engine, settings: Settings, review: PrivateReview, alternate: PrivateReview | None
+) -> dict[str, object]:
+    if not settings.research_mode or settings.public_pilot or not settings.study_collection_enabled:
+        raise ValueError("Private study research is unavailable")
+    if STUDY_RATING_MAX != 5:
+        raise ValueError("V1.1 experiment requires the original 1–5 human rating scale")
+    validate_reviews(review, alternate)
+    if (
+        not 60 <= len(review.portraits) <= MAX_EXPERIMENT_PHOTOS
+        or len({item.subject_key for item in review.portraits}) < 30
+    ):
+        raise ValueError("V1.1 requires 60–300 reviewed photos of at least 30 subjects")
+
+    min_raters = settings.study_export_min_raters
+    source_title = "Test1"
+
+    def check() -> None:
+        live_check(engine, source_title, review, min_raters=min_raters)
+        if alternate is not None:
+            live_check(engine, source_title, alternate, min_raters=min_raters)
+
+    check()
+    for identifier in (VERSION, DINOV2) if alternate is not None else (VERSION,):
+        EngineRegistry.check_policy(
+            EngineMetadata(
+                slug="auvylen-v11-development",
+                display_name="Auvylen V1.1 development experiment",
+                version=identifier,
+                licensing_status="Private research only; separately reviewed artifacts",
+                provenance="Pinned encoder and reviewed Test1 primary human annotations",
+                research_allowed=True,
+                commercial_allowed=False,
+                production_enabled=False,
+                synthetic=False,
+            ),
+            production=False,
+            purpose="research",
+        )
+    with Session(engine, autoflush=False) as session, session.begin():
+        session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        source = find_study(session, source_title)
+        store = PrivateArtifactStore(settings.private_upload_root / "study-development")
+        material = read_material(session, source, review, store, min_raters=min_raters)
+    try:
+        check()
+        model = PhotoRidge(settings.private_model_root / "photo-check-beta")
+        extractor = (
+            create_extractor(DINOV2, settings.private_model_root / "pretrained")
+            if alternate is not None
+            else None
+        )
+        clip, dino, v1 = [], [], []
+        for index, payload in enumerate(material.payloads):
+            if index % 4 == 0:
+                check()
+            vector = model.embedding(payload)
+            v1.append(model.head.predict(vector))
+            clip.append(vector / np.linalg.norm(vector))
+            if extractor is not None:
+                dino.extend(extractor.extract_batch([payload]))
+        check()
+        features = {VERSION: np.asarray(clip, dtype=np.float64)}
+        if dino:
+            features[DINOV2] = np.asarray(dino, dtype=np.float64)
+        material.payloads.clear()
+        result = evaluate(
+            features,
+            material.labels,
+            np.asarray(v1),
+            material.subjects,
+            material.digests,
+            check_live=check,
+        )
+        check()
+        return {
+            **result,
+            "checked_encoders": sorted(features),
+            "v1_head_sha256": HEAD_SHA256,
+            "v1_vision_sha256": VISION_SHA256,
+            "source_revision": review.source_revision,
+            "selected_primary_human_ratings": material.ratings,
+            "ai_labels_used": False,
+            "commercial_clearance": False,
+            "consumer_enabled": False,
+        }
+    finally:
+        material.payloads.clear()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--review-sha256", required=True)
+    parser.add_argument("--dinov2-review", type=Path)
+    parser.add_argument("--dinov2-review-sha256")
+    args = parser.parse_args()
+    if bool(args.dinov2_review) != bool(args.dinov2_review_sha256):
+        parser.error("Use both the alternate review path and its trusted digest")
+    engine = None
+    try:
+        review = reviewed_manifest(sys.stdin.buffer.read(MAX_REVIEW_BYTES + 1), args.review_sha256)
+        alternate = None
+        if args.dinov2_review is not None:
+            with args.dinov2_review.open("rb") as source:
+                alternate = reviewed_manifest(
+                    source.read(MAX_REVIEW_BYTES + 1), args.dinov2_review_sha256
+                )
+        engine = build_engine(settings := Settings())
+        report = run(engine, settings, review, alternate)
+        print(
+            json.dumps(
+                {
+                    **report,
+                    "review_sha256": args.review_sha256,
+                    "dinov2_review_sha256": args.dinov2_review_sha256,
+                },
+                allow_nan=False,
+                sort_keys=True,
+            )
+        )
+        return 0
+    except (
+        DomainError,
+        OSError,
+        ValueError,
+        RuntimeError,
+        SQLAlchemyError,
+        Image.DecompressionBombError,
+        np.linalg.LinAlgError,
+    ) as exc:
+        print(f"V1.1 experiment refused: {type(exc).__name__}", file=sys.stderr)
+        return 1
+    finally:
+        if engine is not None:
+            engine.dispose()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
