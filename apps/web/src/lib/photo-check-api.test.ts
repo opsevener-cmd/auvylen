@@ -1,6 +1,7 @@
 import {describe, expect, it} from "vitest";
 import {allowedApiPath, requestBodyLimit} from "./api-proxy-policy";
-import {archetypeLabels, archetypes, bandLabels, photoCheckError, photoCheckErrors, photoCheckResultSchema, photoCheckStatusSchema} from "./photo-check-api";
+import {archetypeLabels, archetypes, bandLabels, modelState, nativeRefusals, nativeResultSchema, photoCheckError, photoCheckErrors, photoCheckResultSchema, photoCheckStatusSchema, photoModelCopy} from "./photo-check-api";
+import {translate} from "./i18n/catalog";
 import zh from "./i18n/zh-CN.json";
 
 const photo = {index: 0, rank: 1, usable: true, refusal_reason: null, raw_score: 7.5, display_score: 7.5, tips: ["Face the window"], quality_passed: true,
@@ -64,7 +65,25 @@ describe("photo check client", () => {
   it("lets the same-origin proxy reach only the photo check routes, with the upload limit", () => {
     for (const path of ["v1/photo-check/status", "v1/photo-check/consent", "v1/photo-check/analyses"]) expect(allowedApiPath(path)).toBe(true);
     expect(allowedApiPath("v1/photo-check/analyses/123")).toBe(false);
+    for (const path of ["models", "models/auvylen-v1/consent", "models/auvylen-v1/analyses"]) expect(allowedApiPath(`v1/photo-check/${path}`)).toBe(true);
+    for (const path of ["models/other/analyses", "models/auvylen-v1", "models/auvylen-v1/enable"]) expect(allowedApiPath(`v1/photo-check/${path}`)).toBe(false);
+    expect(requestBodyLimit("v1/photo-check/models/auvylen-v1/analyses")).toBe(6 * 1024 * 1024);
     expect(requestBodyLimit("v1/photo-check/analyses")).toBe(6 * 1024 * 1024);
     expect(requestBodyLimit("v1/photo-check/consent")).toBe(1024 * 1024);
+  });
+});
+
+describe("photo model entrances", () => {
+  const photo = {index: 0, refusal_reason: null, score: 3, raw_score: 3};
+  const result = {model: "auvylen-v1", version: "v", scale: [1, 7], created_at: "2026-12-24T00:00:00Z", photos: [photo]};
+  it("accepts a score or a refusal, never both or an out-of-range score", () => {
+    expect(nativeResultSchema.safeParse(result).success).toBe(true);
+    for (const bad of [{...photo, refusal_reason: "blurry"}, {...photo, score: null}, {...photo, score: 8}])
+      expect(nativeResultSchema.safeParse({...result, photos: [bad]}).success).toBe(false);
+  });
+  it("translates every entrance, state and refusal", () => {
+    const keys = [...Object.values(photoModelCopy).flatMap(copy => [copy.maker, copy.summary]), ...Object.values(nativeRefusals),
+      ...(["ready", "paused", "safeguards_pending", "not_approved"] as const).map(modelState), ...Object.values(photoCheckErrors)];
+    for (const key of keys) expect(translate("zh-CN", key), key).not.toBe(key);
   });
 });

@@ -158,3 +158,79 @@ class PhotoCheckResult(BaseModel):
     credits_charged: int
     free_checks_now: int
     next_free_on: date | None
+
+
+# Standalone Auvylen models. Separate from the Gemini check: own consent, own switch, and
+# nothing is sent to Google.
+NATIVE_CONSENT_VERSION = "auvylen-native-v1"
+ModelAvailability = Literal[
+    "ready",
+    "disabled",
+    "not_configured",
+    "paid_tier_unconfirmed",
+    "paused",
+    # Local person, explicit-content, possible-minor and quality checks are not all in place.
+    "safeguards_pending",
+    "not_installed",
+    "not_approved",
+]
+NativeRefusal = Literal[
+    "no_person",
+    "not_a_photo",
+    "cannot_analyse",
+    "too_small",
+    "too_dark",
+    "too_bright",
+    "blurry",
+]
+
+
+class PhotoModel(BaseModel):
+    """One entrance on the photo check page. Availability only, never private review details."""
+
+    slug: str
+    kind: Literal["hosted", "native"]
+    version: str
+    available: bool
+    reason: ModelAvailability
+    consent_version: str
+    consent_required: bool
+    # Score range for native models; None for the hosted check.
+    scale: tuple[int, int] | None
+
+
+class NativeConsentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    consent_version: Literal["auvylen-native-v1"]
+    adult_confirmed: Literal[True]
+    processing_accepted: Literal[True]
+
+
+class NativeCheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    photos: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1, max_length=MAX_PHOTOS)
+    # Confirmed on every upload: "This is me and I'm 18+".
+    self_and_adult_confirmed: Literal[True]
+
+    @field_validator("self_and_adult_confirmed", mode="before")
+    @classmethod
+    def require_explicit_confirmation(cls, value: object) -> Literal[True]:
+        if value is not True:
+            raise ValueError("Explicit confirmation required")
+        return True
+
+
+class NativeCheckPhoto(BaseModel):
+    index: int
+    refusal_reason: NativeRefusal | None
+    # Shown to the user, kept inside the model's scale; raw_score is the unclamped output.
+    score: float | None = Field(allow_inf_nan=False)
+    raw_score: float | None = Field(allow_inf_nan=False)
+
+
+class NativeCheckResult(BaseModel):
+    model: str
+    version: str
+    scale: tuple[int, int]
+    created_at: datetime
+    photos: list[NativeCheckPhoto]

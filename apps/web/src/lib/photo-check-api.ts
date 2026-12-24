@@ -1,4 +1,4 @@
-import type {PhotoCheckResult, PhotoCheckStatus} from "@auvylen/contracts";
+import type {NativeCheckResult, NativeRefusal, PhotoCheckResult, PhotoCheckStatus, PhotoModel, PhotoModelAvailability} from "@auvylen/contracts";
 import {z} from "zod";
 import {AccountError, csrfToken} from "./account-api";
 
@@ -44,6 +44,39 @@ export const photoCheckResultSchema: z.ZodType<PhotoCheckResult> = z.object({
   })).min(1).max(5),
 });
 
+export const nativeConsentVersion = "auvylen-native-v1";
+const availability = z.enum(["ready", "disabled", "not_configured", "paid_tier_unconfirmed", "paused", "safeguards_pending", "not_installed", "not_approved"]);
+const scale = z.tuple([z.number(), z.number()]);
+export const photoModelsSchema: z.ZodType<PhotoModel[]> = z.array(z.object({
+  slug: z.string(), kind: z.enum(["hosted", "native"]), version: z.string(), available: z.boolean(), reason: availability,
+  consent_version: z.string(), consent_required: z.boolean(), scale: scale.nullable(),
+}));
+export const nativeResultSchema: z.ZodType<NativeCheckResult> = z.object({
+  model: z.string(), version: z.string().min(1), scale, created_at: z.string(),
+  photos: z.array(z.object({
+    index: count, refusal_reason: z.enum(["no_person", "not_a_photo", "cannot_analyse", "too_small", "too_dark", "too_bright", "blurry"]).nullable(),
+    score: z.number().nullable(), raw_score: z.number().nullable(),
+  })).min(1).max(5),
+}).refine(result => result.photos.every(photo => (photo.score === null) === (photo.refusal_reason !== null)
+  && (photo.score === null || (photo.score >= result.scale[0] && photo.score <= result.scale[1]))));
+
+/** Entrances in display order. A future model is one more entry (English keys, translated in the UI). */
+export const photoModelCopy: Record<string, {name: string; maker: string; summary: string}> = {
+  gemini: {name: "Gemini photo check", maker: "Made by Google", summary: "Ranks your photos, gives tips on each one and tells you what suits you."},
+  "auvylen-v1": {name: "Auvylen V1", maker: "Made by Auvylen", summary: "Our own model estimates how attractive a portrait may look to viewers, from 1 to 7. Your photos are not sent to Google."},
+};
+/** Users see one plain state; the exact cause is for the operator. */
+export function modelState(reason: PhotoModelAvailability): string {
+  if (reason === "ready") return "Available";
+  if (reason === "paused") return "Paused until tomorrow";
+  return reason === "safeguards_pending" ? "Coming later" : "Not available right now";
+}
+export const nativeRefusals: Record<NativeRefusal, string> = {
+  no_person: "We couldn't find a person in this photo.", not_a_photo: "This doesn't look like a photo.", cannot_analyse: "We can't analyse this photo.",
+  too_small: "This photo is too small. Use a larger one.", too_dark: "This photo is too dark. Try again in brighter light.",
+  too_bright: "This photo is too bright. Try softer light.", blurry: "This photo is blurry. Hold the camera steady and try again.",
+};
+
 /** Plain-language messages for the server's fixed error codes (English keys, translated in the UI). */
 export const photoCheckErrors: Record<string, string> = {
   photo_check_unavailable: "Photo check is not available right now.",
@@ -55,6 +88,9 @@ export const photoCheckErrors: Record<string, string> = {
   photo_check_too_large: "These photos are too large. Try fewer or smaller photos.",
   photo_check_busy: "Photo check is busy. Wait a few seconds and try again.",
   photo_check_provider_failed: "The photo check didn't finish. You weren't charged. Please try again.",
+  native_check_unavailable: "Auvylen V1 is not available right now.",
+  native_check_consent_required: "Please read and accept the Auvylen V1 terms first.",
+  native_check_failed: "Auvylen V1 couldn't finish. No score was given. Please try again.",
   photo_check_blocked: "We can't analyse these photos. Use clear photos of just you.",
 };
 

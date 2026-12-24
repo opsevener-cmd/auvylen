@@ -1,6 +1,9 @@
 # Photo check
 
-A signed-in user uploads 1–5 photos of themselves at `/photo-check`. The check has two stages,
+`/photo-check` lists the available models; see [photo-models.md](photo-models.md). This page
+describes the Gemini one, at `/photo-check/gemini`.
+
+A signed-in user uploads 1–5 photos of themselves. The check has two stages,
 from a single Gemini call:
 
 1. **Photo technique**, always shown.
@@ -193,7 +196,7 @@ dc up -d --wait
 curl -fsS https://auvylen.duckdns.org/ready && echo
 ```
 
-Then open `/photo-check`. You'll be asked to accept the new terms. Check one photo of
+Then open `/photo-check/gemini`. You'll be asked to accept the new terms. Check one photo of
 yourself, then run the consistency check above. If a check fails, send the
 `photo_check_…` line from `dc logs --since 1h api`.
 
@@ -258,7 +261,7 @@ try: urllib.request.urlopen('https://generativelanguage.googleapis.com/v1beta/mo
 except urllib.error.HTTPError as e: print('reachable, HTTP', e.code)"
 ```
 
-Then sign in at `https://auvylen.duckdns.org/photo-check`, accept the terms and check
+Then sign in at `https://auvylen.duckdns.org/photo-check/gemini`, accept the terms and check
 one photo of yourself. Watch the spend:
 
 ```bash
@@ -318,6 +321,7 @@ are required. The beta only runs after successful settlement on usable photos th
 pass the existing 6/10 quality gate. It uses the validated upload in memory before
 Gemini-specific JPEG recompression. Neither the photo nor its embedding is saved.
 The beta is attached to the response after the existing result is stored. At INFO,
+a check without a score emits `photo_beta_skipped` with a fixed reason, and
 each scored photo emits one `photo_beta_scored` event containing only UTC timestamp,
 event name, model version, raw score and clamped score. No account, request, check,
 image identifiers or review references are included. Failures preserve the Gemini

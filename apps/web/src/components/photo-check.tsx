@@ -145,7 +145,8 @@ function Quota({status}: {status: PhotoCheckStatus}) {
 
 function Heading() {
   const {t} = useI18n();
-  return <><p className="eyebrow">{t("Photo check")}</p><h1 className="text-3xl font-medium">{t("Which of your photos works best?")}</h1>
+  return <><p className="mb-4 text-sm"><Link className="underline" href="/photo-check">{t("All photo checks")}</Link></p>
+    <p className="eyebrow">{t("Gemini photo check")} · {t("Made by Google")}</p><h1 className="text-3xl font-medium">{t("Which of your photos works best?")}</h1>
     <p className="mt-4 leading-7 text-[#63706a]">{t("Upload up to 5 photos of yourself. We'll rank them, give you quick tips on the photo itself, and tell you what suits you.")}</p></>;
 }
 

@@ -118,7 +118,9 @@ def test_caddy_allows_photo_check_uploads():
     routes = (ROOT / "infra/caddy/routes.caddy").read_text()
     upload = routes.split("@preference_upload path", 1)[1].split("\n", 1)[0]
     other = routes.split("@other_requests not path", 1)[1].split("\n", 1)[0]
-    assert "/api/v1/photo-check/analyses" in upload and "/api/v1/photo-check/analyses" in other
+    # Without both entries production would refuse a normal upload above 1 MB.
+    for path in ("/api/v1/photo-check/analyses", "/api/v1/photo-check/models/*/analyses"):
+        assert path in upload.split() and path in other.split()
 
 
 def test_study_collection_flags_reach_the_app_and_default_off():
