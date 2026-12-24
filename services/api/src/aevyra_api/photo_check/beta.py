@@ -15,7 +15,8 @@ from aevyra_api.config import Settings
 
 logger = logging.getLogger("aevyra.photo_check.beta")
 # Limit CPU and peak memory on the small API host, including simultaneous cold starts.
-_inference = threading.Lock()
+# Shared with the standalone models, so only one local inference runs at a time.
+inference_lock = threading.Lock()
 Reference = Annotated[str, Field(min_length=3, max_length=200)]
 
 
@@ -74,12 +75,18 @@ def add_beta_scores(settings: Settings, body: PhotoCheckRequest, result: PhotoCh
     root = settings.private_model_root / "photo-check-beta"
     enabled = root / "enabled"
     eligible = [p for p in result.photos if p.usable and p.quality_passed]
-    if not eligible or body.self_and_adult_confirmed is not True or not enabled.is_file():
+    if not enabled.is_file():
+        logger.info("photo_beta_skipped", extra={"reason": "switched_off"})
+        return
+    if not eligible or body.self_and_adult_confirmed is not True:
+        # Usually a photo below the quality gate or a refusal: explains a missing score.
+        logger.info("photo_beta_skipped", extra={"reason": "no_eligible_photo"})
         return
 
     try:
-        with _inference:
+        with inference_lock:
             if not enabled.is_file():
+                logger.info("photo_beta_skipped", extra={"reason": "switched_off"})
                 return
             from aevyra_inference.photo_ridge import VERSION, clamp, load_model
 

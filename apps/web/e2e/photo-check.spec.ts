@@ -8,7 +8,7 @@ const scores = (base: number) => ({lighting: base, sharpness: base, framing: bas
 const appearance = (band: number) => ({strengths: ["Warm, open smile"], flattering: ["Soft side light suits you"], tips: ["Try a darker jacket"], band});
 
 test("photo check: consent, own-face confirmation, quota, appearance, hidden AI impression and roast", async ({page}) => {
-  await page.goto("/photo-check");
+  await page.goto("/photo-check/gemini");
   await expect(page.getByText("Sign in to check your photos.")).toBeVisible();
   const stamp = Date.now().toString();
   await page.goto("/register");
@@ -17,7 +17,7 @@ test("photo check: consent, own-face confirmation, quota, appearance, hidden AI 
   await page.getByRole("button", {name: "Create account", exact: true}).click();
   await expect(page.getByText("Balance: 0 Credits", {exact: true})).toBeVisible();
   // The test API runs with FREE_HOOK_ENABLED unset: the check is honestly unavailable.
-  await page.goto("/photo-check");
+  await page.goto("/photo-check/gemini");
   await expect(page.getByText("Photo check is not available right now.")).toBeVisible();
 
   let consented = false;
@@ -117,4 +117,62 @@ test("photo check: consent, own-face confirmation, quota, appearance, hidden AI 
   // "Try another photo" goes straight back to choosing photos.
   await page.getByRole("button", {name: "换一张试试"}).click();
   await expect(page.getByText("选择照片", {exact: true})).toBeVisible();
+});
+
+test("photo check entrances: two labelled models, independent availability, standalone V1 flow", async ({page}) => {
+  const stamp = `${Date.now()}`;
+  await page.goto("/photo-check");
+  await expect(page.getByText("Sign in to check your photos.")).toBeVisible();
+  await expect(page.getByRole("heading", {name: "Auvylen V1", exact: true})).toBeVisible();
+  await page.goto("/register");
+  await page.getByLabel("Username or email-like identifier").fill(`entrance-${stamp}`);
+  await page.getByLabel("Password", {exact: true}).fill(`test-only-photo-password-${stamp}`);
+  await page.getByRole("button", {name: "Create account", exact: true}).click();
+  await expect(page.getByText("Balance: 0 Credits", {exact: true})).toBeVisible();
+  // The real API: Gemini is switched off here, and V1 honestly waits for its own safety checks.
+  await page.goto("/photo-check");
+  await expect(page.getByText("Not available right now", {exact: true})).toBeVisible();
+  await expect(page.getByText("Coming later", {exact: true})).toBeVisible();
+  await page.getByRole("link", {name: "About Auvylen V1"}).click();
+  await expect(page.getByText("Auvylen V1 isn't open yet. We're finishing its own safety checks first.")).toBeVisible();
+  await expect(page.getByLabel("Choose 1 to 5 photos of yourself (JPEG or PNG)")).toHaveCount(0);
+
+  // The interface once V1 is ready, with mocked replies. Gemini routes must never be called.
+  let consented = false;
+  const geminiCalls: string[] = [];
+  page.on("request", request => {if (/photo-check\/(status|consent|analyses)$/.test(request.url())) geminiCalls.push(request.url());});
+  const model = (slug: string, kind: string, ready: boolean) => ({slug, kind, version: "test-v1", available: ready, reason: ready ? "ready" : "disabled",
+    consent_version: "auvylen-native-v1", consent_required: !consented, scale: kind === "native" ? [1, 7] : null});
+  await page.route("**/api/v1/photo-check/models", route => route.fulfill({json: [model("gemini", "hosted", false), model("auvylen-v1", "native", true)]}));
+  await page.route("**/models/auvylen-v1/consent", route => {
+    expect(route.request().postDataJSON()).toEqual({consent_version: "auvylen-native-v1", adult_confirmed: true, processing_accepted: true});
+    consented = true; return route.fulfill({json: {accepted: true}});
+  });
+  await page.route("**/models/auvylen-v1/analyses", route => {
+    expect(route.request().postDataJSON()).toMatchObject({self_and_adult_confirmed: true});
+    return route.fulfill({json: {model: "auvylen-v1", version: "test-v1", scale: [1, 7], created_at: new Date().toISOString(), photos: [
+      {index: 0, refusal_reason: null, score: 3.25, raw_score: 3.25}, {index: 1, refusal_reason: "cannot_analyse", score: null, raw_score: null}]}});
+  });
+  await page.goto("/photo-check");
+  await page.getByRole("link", {name: "Use Auvylen V1"}).click(); // Works while Gemini is off.
+  await expect(page.getByText("nothing is sent to Google", {exact: false})).toBeVisible();
+  await page.getByLabel("I am 18 or older.").check();
+  await page.getByLabel("I agree that Auvylen analyses my appearance in these photos to give a score.").check();
+  await page.getByRole("button", {name: "Accept and continue"}).click();
+  await page.getByLabel("Choose 1 to 5 photos of yourself (JPEG or PNG)").setInputFiles([0, 1].map(i => ({name: `v${i}.png`, mimeType: "image/png", buffer: png})));
+  const run = page.getByRole("button", {name: "Check my photos"});
+  await expect(run).toBeDisabled();
+  await page.getByLabel("This is me and I'm 18+.").check();
+  await run.click();
+  await expect(page.locator("article").first()).toContainText("3.3 / 7");
+  await expect(page.locator("article").nth(1)).toContainText("We can't analyse this photo.");
+  await expect(page.getByText("not an objective rating", {exact: false})).toBeVisible();
+  expect(geminiCalls).toEqual([]);
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto("/photo-check");
+  await page.getByRole("button", {name: "中文"}).click();
+  await expect(page.getByRole("heading", {name: "选择照片检测方式"})).toBeVisible();
+  await expect(page.getByRole("link", {name: "使用 Auvylen V1"})).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  if (process.env.AUVYLEN_PHOTO_VISUAL) await page.screenshot({path: process.env.AUVYLEN_PHOTO_VISUAL, fullPage: true});
 });

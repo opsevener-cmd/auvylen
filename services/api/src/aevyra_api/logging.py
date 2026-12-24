@@ -9,13 +9,21 @@ request_id_context: ContextVar[str | None] = ContextVar("request_id", default=No
 class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         # These events deliberately omit even the middleware request ID.
-        if record.name == "aevyra.photo_check.beta":
+        if record.name in {"aevyra.photo_check.beta", "aevyra.photo_check.native"}:
             event = {"timestamp": datetime.now(UTC).isoformat(), "event": record.msg}
             if record.msg == "photo_beta_scored":
                 event.update(
                     model_version=getattr(record, "model_version", None),
                     raw_score=getattr(record, "raw_score", None),
                     score=getattr(record, "score", None),
+                )
+            elif record.msg == "photo_beta_skipped":
+                event.update(reason=getattr(record, "reason", None))
+            elif record.msg == "native_check_completed":
+                event.update(
+                    model_version=getattr(record, "model_version", None),
+                    scored=getattr(record, "scored", None),
+                    refused=getattr(record, "refused", None),
                 )
             else:
                 event.update(error_type=getattr(record, "error_type", None))

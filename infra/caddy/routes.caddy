@@ -1,5 +1,5 @@
 encode zstd gzip
-@preference_upload path /api/v1/research/preferences/datasets/*/images /api/v1/photo-check/analyses
+@preference_upload path /api/v1/research/preferences/datasets/*/images /api/v1/photo-check/analyses /api/v1/photo-check/models/*/analyses
 request_body @preference_upload {
 	max_size 6MB
 }
@@ -8,7 +8,7 @@ header @external_import X-Auvylen-Upload-Policy "external-200MiB"
 request_body @external_import {
 	max_size 210MB
 }
-@other_requests not path /api/v1/research/studies/*/external-imports /api/v1/research/preferences/datasets/*/images /api/v1/photo-check/analyses
+@other_requests not path /api/v1/research/studies/*/external-imports /api/v1/research/preferences/datasets/*/images /api/v1/photo-check/analyses /api/v1/photo-check/models/*/analyses
 request_body @other_requests {
 	max_size 1MB
 }

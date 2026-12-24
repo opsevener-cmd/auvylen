@@ -90,6 +90,11 @@ back to Windows/WSL or local Docker. No cloud environment or paid server is assu
   - Quota: free checks at signup and weekly, then Credits from the existing ledger. Charge
     only for a successful result (a debit, then a compensating refund if the provider fails).
     A global daily spend cap stays in force.
+- Photo check entrances (owner request 2026-12-24; see docs/photo-models.md). Gemini and
+  Auvylen V1 are separate, clearly labelled entrances with their own consent and switch. The
+  standalone model never calls Gemini, and it never scores a photo unless local explicit-content,
+  possible-minor, person and quality safeguards are all reviewed and pass. Never fill
+  `safeguards.REVIEWED` with an unvalidated check or open the entrance another way.
 - Every future execution must use the registry policy gate; new engines require explicit
   provenance and licensing review. A commercial flag is not a substitute for evidence.
 

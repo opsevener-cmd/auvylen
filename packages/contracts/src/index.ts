@@ -211,6 +211,15 @@ export interface PhotoCheckResult {
   created_at: string; funding: PhotoCheckFunding; credits_charged: number; free_checks_now: number; next_free_on: string | null;
 }
 
+export type PhotoModelAvailability = PhotoCheckAvailability | "safeguards_pending" | "not_installed" | "not_approved";
+/** One entrance on the photo check page. */
+export interface PhotoModel {slug: string; kind: "hosted" | "native"; version: string; available: boolean; reason: PhotoModelAvailability; consent_version: string; consent_required: boolean; scale: [number, number] | null}
+export type NativeRefusal = PhotoCheckRefusal | "too_small" | "too_dark" | "too_bright" | "blurry";
+export interface NativeConsentRequest {consent_version: "auvylen-native-v1"; adult_confirmed: true; processing_accepted: true}
+export interface NativeCheckRequest {photos: string[]; self_and_adult_confirmed: true}
+export interface NativeCheckPhoto {index: number; refusal_reason: NativeRefusal | null; score: number | null; raw_score: number | null}
+export interface NativeCheckResult {model: string; version: string; scale: [number, number]; created_at: string; photos: NativeCheckPhoto[]}
+
 export interface StudyExternalHumanRating {photo_id: string; rater_code: string; score: number; scale: string}
 export interface StudyExternalHumanImport {idempotency_key: string; ratings: unknown[]; review_reference: string; rights_confirmed: true; independent_adult_humans_confirmed: true}
 export interface StudyExternalHumanImportResult {imported: number; updated: number; rejected: number; rejections: {row: number; reason: string}[]}

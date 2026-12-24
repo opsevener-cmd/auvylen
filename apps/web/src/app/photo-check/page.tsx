@@ -1,6 +1,6 @@
 import type {Metadata} from "next";
-import {PhotoCheck} from "@/components/photo-check";
+import {PhotoModels} from "@/components/photo-models";
 
-export const metadata: Metadata = {title: "Free photo check"};
+export const metadata: Metadata = {title: "Photo check"};
 
-export default function Page() {return <PhotoCheck />;}
+export default function Page() {return <PhotoModels />;}
