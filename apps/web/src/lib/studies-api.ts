@@ -1,9 +1,12 @@
 import {z} from "zod";
 import type {CollectionStudy, StudyAIAnnotation, StudyAIImportResult, StudyAssignment, StudyExport, StudyExternalImportPreflight, StudyExternalImportResult, StudyExternalHumanImportResult, StudyPhoto} from "@auvylen/contracts";
 export const studiesPath = "/research/studies";
-const member = z.object({id: z.uuid(), role: z.string(), approved: z.boolean(), active: z.boolean(), verification_reference: z.string().nullable()});
-export const studyPhotoSchema: z.ZodType<StudyPhoto> = z.object({id: z.uuid(), source_type: z.enum(["participant", "external_dataset"]).default("participant"), review: z.string(), pose: z.string(), lighting: z.string(), rating_count: z.number().int().nonnegative(), external_human_rating_count: z.number().int().nonnegative().default(0), ai_rating_count: z.number().int().nonnegative().default(0), created_at: z.string()});
-export const studySchema: z.ZodType<CollectionStudy> = z.object({id: z.uuid(), title: z.string(), partition: z.enum(["development", "holdout"]), status: z.string(), fixture_only: z.boolean(), retention_days: z.number().int(), can_manage: z.boolean(), can_administer: z.boolean(), consent: z.object({id: z.uuid(), version: z.number().int(), sha256: z.string(), text_en: z.string(), text_zh: z.string(), contact_en: z.string(), contact_zh: z.string(), rights_reference: z.string(), created_at: z.string()}).nullable(), memberships: z.array(member), members: z.array(member), photos: z.array(studyPhotoSchema), seal_sha256: z.string().nullable(), revision: z.number().int(), photo_count: z.number().int(), rating_count: z.number().int(), external_human_rating_count: z.number().int().nonnegative().default(0), ai_rating_count: z.number().int().nonnegative().default(0)});
+const member = z.object({id: z.uuid(), role: z.string(), approved: z.boolean(), active: z.boolean(), consent_current: z.boolean().default(true), verification_reference: z.string().nullable()});
+export const studyPhotoSchema: z.ZodType<StudyPhoto> = z.object({id: z.uuid(), source_type: z.enum(["participant", "external_dataset"]).default("participant"), review: z.string(), pose: z.string(), lighting: z.string(), rating_count: z.number().int().nonnegative(), external_human_rating_count: z.number().int().nonnegative().default(0), ai_rating_count: z.number().int().nonnegative().default(0), member_id: z.uuid().nullable().default(null), created_at: z.string()});
+const count = z.number().int().nonnegative();
+const evaluationState = z.object({available: z.boolean(), stage: z.enum(["none", "registered", "approved", "started", "completed"]), plan_sha256: z.string().nullable(), candidate_manifest_sha256: z.string().nullable(), valid_until: z.string().nullable()});
+const holdoutProgress = z.object({target_subjects: count, target_ratings: count, custodian_ready: z.boolean(), members_waiting: count, verified_contributors: count, verified_raters: count, portraits_waiting: count, portraits_approved: count, portraits_superseded: count, subjects_with_portrait: count, portraits_complete: count, subjects_complete: count, ratings_missing: count, seal_broken: z.boolean(), evaluation: evaluationState, earliest_expiry: z.string().nullable()});
+export const studySchema: z.ZodType<CollectionStudy> = z.object({id: z.uuid(), title: z.string(), partition: z.enum(["development", "holdout"]), status: z.string(), fixture_only: z.boolean(), retention_days: z.number().int(), can_manage: z.boolean(), can_administer: z.boolean(), is_custodian: z.boolean().default(false), holdout_progress: holdoutProgress.nullable().default(null), consent: z.object({id: z.uuid(), version: z.number().int(), sha256: z.string(), text_en: z.string(), text_zh: z.string(), contact_en: z.string(), contact_zh: z.string(), rights_reference: z.string(), created_at: z.string()}).nullable(), memberships: z.array(member), members: z.array(member), photos: z.array(studyPhotoSchema), seal_sha256: z.string().nullable(), revision: z.number().int(), photo_count: z.number().int(), rating_count: z.number().int(), external_human_rating_count: z.number().int().nonnegative().default(0), ai_rating_count: z.number().int().nonnegative().default(0)});
 export const studyAssignmentSchema: z.ZodType<StudyAssignment> = z.object({id: z.uuid(), expires_at: z.string(), not_before: z.string()});
 export const studyExportSchema: z.ZodType<StudyExport> = z.object({id: z.uuid(), status: z.string(), sha256: z.string(), images: z.number().int(), subjects: z.number().int(), expires_at: z.string()});
 export const studyStatusSchema = z.object({enabled: z.boolean(), ai_import_enabled: z.boolean().default(false), external_import_enabled: z.boolean().default(false), real_collection_enabled: z.boolean(), owner: z.boolean(), consumer_scoring_enabled: z.literal(false), export_min_raters: z.number().int().min(3)});
@@ -37,6 +40,7 @@ export const studyExternalHumanImportSchema: z.ZodType<StudyExternalHumanImportR
   rejected: z.number().int().nonnegative(),
   rejections: z.array(z.object({row: z.number().int().positive(), reason: z.string()})),
 });
+export const studySavedSchema = z.object({saved: z.literal(true)});
 export const studyErrors: Record<string, string> = {
   study_disabled: "Research collection is disabled. No participant data can be collected.",
   study_fixture_only: "This environment accepts authorized test fixtures only. Do not submit a real participant portrait.",
@@ -44,6 +48,20 @@ export const studyErrors: Record<string, string> = {
   study_not_found: "This study item is unavailable or you do not have access.",
   study_custody_required: "This action requires the study's independent custodian. Owner privileges do not unlock holdout data.",
   study_custodian_required: "Choose an independent custodian account and ask them to accept the study consent before opening.",
+  study_evaluation_plan_required: "Register the evaluation plan first. A real holdout without one can never be evaluated.",
+  study_holdout_too_large: "This holdout has more portraits than the evaluator accepts, and sealing is permanent. Remove some portraits first.",
+  holdout_plan_must_precede_photos: "The evaluation plan must be registered before the first portrait is uploaded.",
+  holdout_evaluation_unavailable: "Evaluation is not available for this study on this server.",
+  holdout_fixture_evaluation_local_only: "Test-fixture holdouts can only be evaluated in a development or test environment.",
+  holdout_real_evaluation_disabled: "Real holdout evaluation is switched off on this server. The operator must complete its separate review first.",
+  holdout_evaluation_already_committed: "This is already registered or approved, and it cannot be changed.",
+  holdout_evaluation_conflict: "The evaluation records conflict. Stop, and ask the operator to investigate.",
+  holdout_evaluation_not_committed: "The holdout must be sealed, with the plan registered beforehand, before an evaluation can be approved.",
+  holdout_evaluation_expiry_or_size: "The approval was refused. It may last at most 24 hours, must end before the first portrait is deleted, and needs enough people in the holdout.",
+  holdout_review_reference_invalid: "Enter genuine review references without brackets or placeholders.",
+  study_custodian_role: "The custodian verifies participants, so this account cannot also contribute or rate in this study.",
+  study_independence_required: "Confirm that you have no part in any earlier Auvylen study before joining this independent holdout.",
+  study_holdout_incomplete: "This holdout has not reached its target yet. Sealing is permanent, so ask the Owner to reopen collection instead.",
   study_partition_locked: "This account already belongs to the other research partition. People cannot move between development and holdout studies.",
   study_member_approval_required: "Staff must verify your study participation before you can upload or rate.",
   study_consent_required: "Publish and read a consent version before opening this study.",

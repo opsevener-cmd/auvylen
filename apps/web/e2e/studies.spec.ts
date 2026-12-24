@@ -18,7 +18,7 @@ async function login(api: APIRequestContext, name: string) {
 }
 
 // A generated colour pattern, never a private photograph or a synthetic model score.
-const image = () => Buffer.from(execFileSync("uv",["run","python","-c","import base64, random; from PIL import Image; from io import BytesIO; i=Image.frombytes('RGB',(768,768),random.Random(714).randbytes(768*768*3)); o=BytesIO(); i.save(o,'PNG'); print(base64.b64encode(o.getvalue()).decode())"],{cwd:path.resolve(__dirname,"../../.."),encoding:"utf8",maxBuffer:4*1024*1024}).trim(),"base64");
+const image = (seed = 714) => Buffer.from(execFileSync("uv",["run","python","-c","import base64, random, sys; from PIL import Image; from io import BytesIO; i=Image.frombytes('RGB',(768,768),random.Random(int(sys.argv[1])).randbytes(768*768*3)); o=BytesIO(); i.save(o,'PNG'); print(base64.b64encode(o.getvalue()).decode())",String(seed)],{cwd:path.resolve(__dirname,"../../.."),encoding:"utf8",maxBuffer:4*1024*1024}).trim(),"base64");
 
 test("real browser/API study workflow: consent, verification, upload, independent votes, export and removal", async ({page,browser}) => {
   test.setTimeout(120000);
@@ -209,7 +209,10 @@ test("a new consent version requires fresh checkbox confirmations",async({page,b
   expect((await post(page.request,`${base}/${id}/consent`,{...command(),...terms,text_en:terms.text_en+" Version two.",text_zh:terms.text_zh+" 第二版。"})).status()).toBe(200);
   expect((await post(page.request,`${base}/${id}/action`,{...command(),action:"open",reason:"Reviewed fixture version two"})).status()).toBe(200);
   await participant.getByRole("button",{name:"Refresh study status",exact:true}).click();
-  await participant.getByText("Read the exact consent version: 2",{exact:true}).click();
+  // The new version opens by itself, and keeps the participant's existing role.
+  await expect(participant.getByText("Read the exact consent version: 2",{exact:true})).toBeVisible();
+  await expect(participant.getByText("The consent changed. Read the new version below and accept it again to continue. You can also withdraw.",{exact:true})).toBeVisible();
+  await expect(participant.getByText("Participation role: contributor",{exact:true})).toBeVisible();
   const checkboxes=participant.getByRole("checkbox");
   await expect(checkboxes).toHaveCount(4);
   for(const checkbox of await checkboxes.all()) await expect(checkbox).not.toBeChecked();
@@ -308,4 +311,151 @@ test("external import after a stale Owner sign-in: confirm, import 47, replay, a
     await expect(panel.getByRole("button",{name:"Import reviewed portraits"})).toBeEnabled();
   }
   expect(errors).toEqual([]);
+});
+
+test("holdout campaign: custodian guidance, independent joining, private progress and sealing", async ({page, browser}) => {
+  test.setTimeout(120000);
+  const open = async (name: string) => {
+    const context = await browser.newContext({baseURL: origin, viewport: {width: 390, height: 844}, reducedMotion: "reduce"});
+    await login(context.request, name);
+    return context;
+  };
+  // Separate fixture accounts: people cannot move between development and holdout studies.
+  const keeper = await open("study-fixture-custodian");
+  const keeperId = (await (await keeper.request.get("/api/v1/auth/me")).json()).user.public_user_id as string;
+  await login(page.request, "owner_god");
+  await page.goto("/research/studies");
+  await page.getByText("Create an Owner-managed study", {exact: true}).click();
+  await page.getByLabel("Study title", {exact: true}).fill("Holdout rehearsal fixture");
+  await page.getByRole("combobox", {name: "Research partition"}).selectOption("holdout");
+  await page.getByLabel("Independent custodian public account ID", {exact: true}).fill(keeperId);
+  await page.getByLabel("Portrait retention in days (1–90)", {exact: true}).fill("90");
+  await page.getByRole("button", {name: "Create study draft", exact: true}).click();
+  await expect(page.getByRole("heading", {name: "Holdout rehearsal fixture", exact: true})).toBeVisible();
+  await expect(page.getByText("Retention: 90 days", {exact: false})).toBeVisible();
+  const study = new URL(page.url()).searchParams.get("study")!;
+  await page.getByText("Publish a new consent version", {exact: true}).click();
+  await expect(page.getByRole("textbox", {name: "Consent text · English"})).toHaveValue(/not used to train the model/);
+  await page.getByLabel("Removal contact and operator · English", {exact: true}).fill("Test operator, no real contact");
+  await page.getByLabel("Removal contact and operator · 简体中文", {exact: true}).fill("测试负责人，不进行真实联系");
+  await page.getByLabel("Rights review reference", {exact: true}).fill("authorized-generated-fixtures-v1");
+  await page.getByRole("button", {name: "Publish immutable consent version", exact: true}).click();
+  await expect(page.getByText("Next: ask the custodian to sign in, open this study and accept the consent. Collection cannot open before that.", {exact: true})).toBeVisible();
+
+  const custodian = await keeper.newPage();
+  await custodian.goto(`/research/studies?study=${study}`);
+  await expect(custodian.getByText("Participation role: custodian", {exact: true})).toBeVisible();
+  for (const box of await custodian.getByRole("checkbox").all()) await box.check();
+  await custodian.getByRole("button", {name: "Accept this consent version", exact: true}).click();
+  // The plan is fixed before the first portrait. Opaque test digests, not a real candidate.
+  await expect(custodian.getByText("Next: register the evaluation plan below. This must happen before the first portrait is uploaded.", {exact: true})).toBeVisible();
+  custodian.on("dialog", dialog => void dialog.accept());
+  await custodian.getByLabel("Plan SHA-256", {exact: true}).fill("a".repeat(64));
+  await custodian.getByLabel("Candidate manifest SHA-256", {exact: true}).fill("b".repeat(64));
+  await custodian.getByRole("button", {name: "Register evaluation plan", exact: true}).click();
+  await expect(custodian.getByText("The evaluation plan is registered and cannot be changed.", {exact: true})).toBeVisible();
+  await expect(custodian.getByRole("button", {name: "Register evaluation plan", exact: true})).toHaveCount(0);
+  await expect(custodian.getByText("Wait for the Owner to open collection.", {exact: true})).toBeVisible();
+  await page.getByRole("button", {name: "Refresh study status", exact: true}).click();
+  await page.getByRole("button", {name: "Open collection", exact: true}).click();
+  await expect(page.getByText("Collecting. The custodian verifies participants and portraits; you see counts only.", {exact: true})).toBeVisible();
+
+  const person = await open("study-fixture-holdout-person");
+  const participant = await person.newPage();
+  await participant.goto(`/research/studies?study=${study}`);
+  await expect(participant.getByRole("option", {name: "custodian"})).toHaveCount(0);
+  await expect(participant.getByRole("checkbox")).toHaveCount(5);
+  await participant.getByLabel("I confirm I am an adult (18+).", {exact: true}).check();
+  await expect(participant.getByRole("button", {name: "Accept this consent version", exact: true})).toBeDisabled();
+  for (const box of await participant.getByRole("checkbox").all()) await box.check();
+  await participant.getByRole("button", {name: "Accept this consent version", exact: true}).click();
+  await expect(participant.getByRole("button", {name: "Download my consent receipts", exact: true})).toBeVisible();
+  await expect(participant.getByRole("heading", {name: "Holdout progress", exact: true})).toHaveCount(0);
+  const receipt = (await (await person.request.get(`${base}/${study}`)).json()).memberships[0].id as string;
+
+  await custodian.getByRole("button", {name: "Refresh study status", exact: true}).click();
+  await expect(custodian.getByText("Next: verify the participants who are waiting.", {exact: true})).toBeVisible();
+  await custodian.getByLabel("Find a receipt code", {exact: true}).fill(receipt.slice(0, 8));
+  await expect(custodian.locator(".study-member")).toHaveCount(1);
+  await custodian.getByLabel("Opaque verification reference", {exact: true}).fill("fixture-holdout-person");
+  await custodian.getByRole("button", {name: "Verify participation", exact: true}).click();
+  await expect(custodian.getByRole("button", {name: "Suspend study eligibility", exact: true})).toBeVisible();
+  const csrf = (await (await person.request.get("/api/v1/auth/csrf")).json()).csrf_token as string;
+  const upload = await person.request.post(`${base}/${study}/photos`, {data: image(), headers: {Origin: origin, "X-CSRF-Token": csrf, "Content-Type": "image/png",
+    "X-Upload-Metadata": encodeURIComponent(JSON.stringify({...command(), self_portrait: true, adult_confirmed: true, rights_confirmed: true, fixture_confirmed: true, pose: "frontal", lighting: "diffuse"}))}});
+  expect(upload.status()).toBe(201);
+  await custodian.getByRole("button", {name: "Refresh study status", exact: true}).click();
+  await expect(custodian.locator(".study-photo-card").getByText(receipt)).toBeVisible();
+  await custodian.getByRole("button", {name: "Approve portrait", exact: true}).click();
+  await expect(custodian.getByText("0 of 30 people have a portrait with at least 3 independent ratings", {exact: true})).toBeVisible();
+  // The Owner sees the same counts, but no portraits or participants.
+  await page.getByRole("button", {name: "Refresh study status", exact: true}).click();
+  await expect(page.getByRole("heading", {name: "Holdout progress", exact: true})).toBeVisible();
+  await expect(page.locator(".study-photo-card, .study-member")).toHaveCount(0);
+  await expect(page.getByRole("heading", {name: "Secure development export", exact: true})).toHaveCount(0);
+  // Four more simulated contributors and three raters, through the same API as the page.
+  const send = async (context: typeof keeper, path: string, data: object) => {
+    const token = (await (await context.request.get("/api/v1/auth/csrf")).json()).csrf_token as string;
+    const response = await context.request.post(`${base}${path}`, {data, headers: {Origin: origin, "X-CSRF-Token": token}});
+    expect(response.ok(), `${path}: ${await response.text()}`).toBe(true);
+    return response.json();
+  };
+  const join = async (name: string, role: string) => {
+    const context = await open(name);
+    const {consent} = await (await context.request.get(`${base}/${study}`)).json();
+    const {member_id} = await send(context, "/join", {study_id: study, role, consent_id: consent.id, consent_sha256: consent.sha256, adult_confirmed: true, voluntary: true,
+      understood: true, research_permission: true, fixture_confirmed: true, independence_confirmed: true});
+    await send(keeper, `/${study}/members/${member_id}/review`, {...command(), approved: true, verification_reference: name});
+    return context;
+  };
+  const extra = [];
+  for (let i = 1; i < 5; i++) {
+    const context = await join(`study-fixture-holdout-person-${i}`, "contributor"); extra.push(context);
+    const token = (await (await context.request.get("/api/v1/auth/csrf")).json()).csrf_token as string;
+    const sent = await context.request.post(`${base}/${study}/photos`, {data: image(800 + i), headers: {Origin: origin, "X-CSRF-Token": token, "Content-Type": "image/png",
+      "X-Upload-Metadata": encodeURIComponent(JSON.stringify({...command(), self_portrait: true, adult_confirmed: true, rights_confirmed: true, fixture_confirmed: true, pose: "frontal", lighting: "diffuse"}))}});
+    expect(sent.status()).toBe(201);
+    await send(keeper, `/${study}/photos/${(await sent.json()).id}/review`, {...command(), approved: true, reason: "Generated picture"});
+  }
+  const raters = await Promise.all([0, 1, 2].map(i => join(`study-fixture-holdout-rater-${i}`, "rater")));
+  await Promise.all(raters.map(async (context, i) => {
+    for (;;) {
+      const next = await send(context, `/${study}/assignments`, command());
+      if (!next) break;
+      const at = `/${study}/assignments/${next.id}`;
+      expect((await context.request.get(`${base}${at}/content`)).status()).toBe(200);
+      const {not_before} = await send(context, `${at}/view`, command());
+      await new Promise(resolve => setTimeout(resolve, Math.max(0, Date.parse(not_before) - Date.now()) + 100));  // The real minimum viewing time.
+      await send(context, `${at}/rating`, {score: i + 2, skip: false});
+    }
+  }));
+  await page.getByRole("button", {name: "Refresh study status", exact: true}).click();
+  await expect(page.getByText("5 of 30 people have a portrait with at least 3 independent ratings", {exact: true})).toBeVisible();
+  await page.getByRole("button", {name: "Close collection", exact: true}).click();
+  await expect(page.getByText("Study action saved.", {exact: true})).toBeVisible();
+  await custodian.getByRole("button", {name: "Refresh study status", exact: true}).click();
+  await custodian.getByRole("button", {name: "Seal closed holdout", exact: true}).click();
+  await expect(custodian.getByText("Next: approve the evaluation below, but only when the operator is ready to run it. An approval cannot be renewed.", {exact: true})).toBeVisible();
+  await custodian.getByLabel("Consent review reference", {exact: true}).fill("generated-review");
+  await custodian.getByLabel("Independence review reference", {exact: true}).fill("generated-review");
+  await expect(custodian.getByRole("button", {name: "Approve one evaluation", exact: true})).toBeDisabled();
+  await custodian.getByLabel("I checked the consent and independence evidence, and the operator is ready to run the evaluation now.", {exact: true}).check();
+  await custodian.getByRole("button", {name: "Approve one evaluation", exact: true}).click();
+  await expect(custodian.getByText("The custodian has approved one evaluation.", {exact: true})).toBeVisible();
+  // The Owner can follow the stage but has no evaluation controls.
+  await page.getByRole("button", {name: "Refresh study status", exact: true}).click();
+  await expect(page.getByText("The custodian has approved one evaluation.", {exact: true})).toBeVisible();
+  await expect(page.getByRole("button", {name: "Approve one evaluation", exact: true})).toHaveCount(0);
+  for (const view of [page, custodian, participant]) expect(await view.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  if (process.env.AUVYLEN_STUDY_VISUAL_DIR) await custodian.screenshot({path: path.join(process.env.AUVYLEN_STUDY_VISUAL_DIR, "holdout-custodian-mobile.png"), fullPage: true, animations: "disabled"});
+  await custodian.getByRole("button", {name: "中文", exact: true}).click();
+  await expect(custodian.getByRole("heading", {name: "留出研究进度", exact: true})).toBeVisible();
+  await expect(custodian.getByRole("heading", {name: "封存评估", exact: true})).toBeVisible();
+  // Withdrawal still works after sealing, and both roles see that the seal is unusable.
+  participant.on("dialog", dialog => void dialog.accept());
+  await participant.getByRole("button", {name: "Withdraw and delete my study data", exact: true}).click();
+  await expect(participant.getByText("contributor · Withdrawn", {exact: false})).toBeVisible();
+  await page.getByRole("button", {name: "Refresh study status", exact: true}).click();
+  await expect(page.getByText("The seal is no longer valid because some of its data is no longer available. Do not evaluate it. It cannot be resealed; start a new study if you need a replacement.", {exact: true})).toBeVisible();
+  for (const context of [person, keeper, ...extra, ...raters]) await context.close();
 });

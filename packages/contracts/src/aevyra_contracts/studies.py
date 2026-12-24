@@ -52,6 +52,8 @@ class StudyJoin(Strict):
     understood: Literal[True]
     research_permission: Literal[True]
     fixture_confirmed: bool = False
+    # Holdout contributors and raters only: no part in, and not pictured in, earlier studies.
+    independence_confirmed: bool = False
 
     @model_validator(mode="after")
     def one_target(self) -> "StudyJoin":
@@ -84,6 +86,12 @@ class PhotoReview(Strict):
 
 # Five ordered categories, 1 (lowest) to 5 (highest): the aesthetic model's vote scale.
 STUDY_RATING_MAX: Final = 5
+# V2 holdout campaign floor: distinct verified adult subjects, and independent primary human
+# ratings per portrait. A real holdout below either cannot be sealed.
+HOLDOUT_TARGET_SUBJECTS: Final = 30
+HOLDOUT_MIN_RATERS: Final = 5
+# The sealed evaluator refuses larger holdouts, and a seal is permanent.
+HOLDOUT_MAX_PORTRAITS: Final = 300
 
 
 class RatingSubmit(Strict):
@@ -200,6 +208,8 @@ class PhotoView(Strict):
     rating_count: int
     external_human_rating_count: int = 0
     ai_rating_count: int = 0
+    # The contributor's receipt code, for the study's manager only.
+    member_id: UUID | None = None
     created_at: datetime
 
 
@@ -208,7 +218,42 @@ class MemberView(Strict):
     role: str
     approved: bool
     active: bool
+    # False once a newer consent version exists that this member has not accepted.
+    consent_current: bool = True
     verification_reference: str | None = None
+
+
+class HoldoutEvaluationState(Strict):
+    """Commitment stage and pins only; the aggregate report stays in the custodian's audit."""
+
+    # False when this server refuses evaluation commitments for this study.
+    available: bool
+    stage: Literal["none", "registered", "approved", "started", "completed"]
+    plan_sha256: str | None = None
+    candidate_manifest_sha256: str | None = None
+    valid_until: datetime | None = None
+
+
+class HoldoutProgress(Strict):
+    """Counts only: no scores, distributions, identities or photo IDs."""
+
+    target_subjects: int
+    target_ratings: int
+    custodian_ready: bool
+    members_waiting: int
+    verified_contributors: int
+    verified_raters: int
+    portraits_waiting: int
+    portraits_approved: int
+    # Collected under an earlier consent version, so never sealed or evaluated.
+    portraits_superseded: int
+    subjects_with_portrait: int
+    portraits_complete: int
+    subjects_complete: int
+    ratings_missing: int
+    seal_broken: bool
+    evaluation: HoldoutEvaluationState
+    earliest_expiry: datetime | None = None
 
 
 class StudyView(Strict):
@@ -220,6 +265,8 @@ class StudyView(Strict):
     retention_days: int
     can_manage: bool
     can_administer: bool
+    is_custodian: bool = False
+    holdout_progress: HoldoutProgress | None = None
     consent: ConsentView | None
     memberships: list[MemberView]
     members: list[MemberView]

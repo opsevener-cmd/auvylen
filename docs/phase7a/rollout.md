@@ -158,6 +158,7 @@ Code and process items that must change or be decided first. Each is a release b
 8. **Recruitment.** The app sends nothing. Any signed-in user can join an OPEN study, so
    decide the channel, and keep the contact list out of the app and the repository.
 9. **Independent holdout.** Optional for the first model, but a credible accuracy claim
-   needs a separately governed holdout study with an independent custodian.
+   needs a separately governed holdout study with an independent custodian. See the
+   [holdout campaign runbook](holdout-campaign.md).
 10. **Fixture run passed** on the VPS with `STUDY_REAL_COLLECTION_ENABLED=false`, and
     login/Credits/photo-check regressions verified afterwards.

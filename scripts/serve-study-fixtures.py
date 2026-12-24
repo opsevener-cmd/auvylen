@@ -101,6 +101,9 @@ with tempfile.TemporaryDirectory(prefix="auvylen-study-fixtures-") as temporary:
         "study-fixture-rater-1",
         "study-fixture-rater-2",
         "study-fixture-custodian",
+        "study-fixture-holdout-person",
+        *(f"study-fixture-holdout-person-{i}" for i in range(1, 5)),
+        *(f"study-fixture-holdout-rater-{i}" for i in range(3)),
     ):
         accounts.register(name, FIXTURE_PASSWORD)
     application = create_app(settings)
