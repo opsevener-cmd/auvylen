@@ -3,10 +3,10 @@
 import argparse
 import hashlib
 import json
-import math
 import sys
 from dataclasses import dataclass
 from datetime import datetime
+from io import BytesIO
 from itertools import batched
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -21,7 +21,6 @@ from aevyra_inference.native import Array, NativeHead, metrics
 from aevyra_inference.native_checkpoint import Manifest, load
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -29,25 +28,21 @@ from aevyra_api.commercial.models import now
 from aevyra_api.commercial.state import DomainError
 from aevyra_api.config import Settings
 from aevyra_api.credits.codes import aware
-from aevyra_api.credits.models import User
 from aevyra_api.database import build_engine
 from aevyra_api.research.storage import PrivateArtifactStore
-from aevyra_api.studies.exports import eligible
 from aevyra_api.studies.holdout_control import (
-    APPROVED,
     COMPLETED,
-    FIXTURE_MIN_SUBJECTS,
-    MAX_PHOTOS,
-    REAL_MIN_SUBJECTS,
     REGISTERED,
     STARTED,
+    Entry,
+    current_approval,
     custody,
     gate,
-    min_raters,
+    live_entries,
     records,
 )
 from aevyra_api.studies.legacy_photo_experiment import decoded_digest
-from aevyra_api.studies.models import Member, Person, Receipt, Study, StudyAudit
+from aevyra_api.studies.models import Study, StudyAudit
 from aevyra_api.studies.service import UNFILLED_PLACEHOLDER, Studies
 
 FORMAT = "auvylen-holdout-aggregate-v1"
@@ -86,18 +81,6 @@ def parse_plan(raw: bytes, pin: str) -> Plan:
 
 
 @dataclass(frozen=True)
-class Entry:
-    # Private in-memory values only, never returned or logged.
-    artifact_id: UUID
-    pixel_sha256: str
-    byte_sha256: str
-    subject: UUID
-    label: float
-    ratings: int
-    expires_at: datetime
-
-
-@dataclass(frozen=True)
 class Snapshot:
     study_id: UUID
     fixture: bool
@@ -105,6 +88,7 @@ class Snapshot:
     revision: int
     registered_at: datetime
     approved_until: datetime
+    approval_id: UUID
     actor_ref: str
     entries: tuple[Entry, ...]
 
@@ -117,7 +101,7 @@ def check_snapshot(
     user = custody(data, session, study)
     actor = data.actor_ref(study.id, user.id)
     registered = records(session, study, REGISTERED)
-    approval = records(session, study, APPROVED)
+    approval = current_approval(session, study)
     consent = data.consent(session, study.id)
     if (
         study.id != plan.study_id
@@ -142,129 +126,10 @@ def check_snapshot(
     if until.tzinfo is None or until <= now():
         raise ValueError("Holdout evaluation approval expired")
 
-    rows = eligible(session, study, min_raters=min_raters(data.settings, study))
-    if not rows or len(rows) > MAX_PHOTOS:
-        raise ValueError("Holdout photo limit")
-    member_ids = {p.member_id for p, _ in rows} | {a.member_id for _, votes in rows for a in votes}
-    people = {
-        m.id: (m, p, u)
-        for m, p, u in session.execute(
-            select(Member, Person, User)
-            .join(Person, Member.person_id == Person.id)
-            .join(User, Person.user_id == User.id)
-            .where(Member.id.in_(member_ids))
-        )
-    }
-    receipts = {
-        (member, version)
-        for member, version in session.execute(
-            select(Receipt.member_id, Receipt.consent_id).where(Receipt.member_id.in_(member_ids))
-        )
-    }
-
-    def person(member_id: UUID | None, role: str, consent_id: UUID | None) -> UUID:
-        if member_id is None or member_id not in people:
-            raise ValueError("Sealed member unavailable")
-        m, p, u = people[member_id]
-        if (
-            m.study_id != study.id
-            or m.role != role
-            or not m.active
-            or not m.approved
-            or not m.verification_reference
-            or m.verification_reference == "owner-self"
-            or p.partition != "holdout"
-            or not p.identity_digest
-            or u.disabled_at is not None
-            or u.erased_at is not None
-            or u.id in (study.owner_id, study.custodian_id)
-            or consent_id != consent.id
-            or m.consent_id != consent.id
-            or (member_id, consent_id) not in receipts
-        ):
-            raise ValueError("Holdout member, receipt or documented verification unavailable")
-        return p.id
-
-    entries = []
-    photo_commitment: list[tuple[object, ...]] = []
-    rating_commitment: list[tuple[object, ...]] = []
+    entries = live_entries(data, session, study, consent, aware(registered.created_at), until, seal)
     development = set(plan.development_photo_fingerprints)
-    seen_photos: set[str] = set()
-    for p, votes in rows:
-        if (
-            p.source_type != "participant"
-            or p.artifact_id is None
-            or p.sha256 is None
-            or p.artifact_sha256 is None
-            or any(
-                len(h) != 64 or any(c not in "0123456789abcdef" for c in h)
-                for h in (p.sha256, p.artifact_sha256)
-            )
-            or p.sha256 in development
-            or p.artifact_sha256 in development
-            or p.sha256 in seen_photos
-            or aware(p.created_at) < aware(registered.created_at)
-            or aware(p.expires_at) < until
-            or aware(p.expires_at) <= now()
-        ):
-            raise ValueError("Holdout photograph missing, expired, changed or not independent")
-        seen_photos.add(p.sha256)
-        subject = person(p.member_id, "contributor", p.consent_id)
-        photo_commitment.append(
-            (
-                str(p.id),
-                str(subject),
-                p.sha256,
-                p.artifact_sha256,
-                str(p.consent_id),
-                p.pose,
-                p.lighting,
-            )
-        )
-        raters: set[UUID] = set()
-        values = []
-        for vote in votes:
-            rater = person(vote.member_id, "rater", vote.consent_id)
-            if (
-                rater == subject
-                or rater in raters
-                or vote.score is None
-                or not 1 <= vote.score <= 5
-                or vote.repeat
-                or vote.status != "SAVED"
-            ):
-                raise ValueError("Holdout independent primary rating unavailable")
-            raters.add(rater)
-            values.append(vote.score)
-            rating_commitment.append(
-                (str(vote.id), str(vote.photo_id), str(rater), vote.score, str(vote.consent_id))
-            )
-        if len(raters) < min_raters(data.settings, study):
-            raise ValueError("Holdout rating floor")
-        entries.append(
-            Entry(
-                p.artifact_id,
-                p.sha256,
-                p.artifact_sha256,
-                subject,
-                math.fsum(values) / len(values),
-                len(values),
-                aware(p.expires_at),
-            )
-        )
-    # Keep byte-for-byte parity with Studies.action("seal") on this schema.
-    commitment = {
-        "study": str(study.id),
-        "revision": study.revision,
-        "photos": photo_commitment,
-        "ratings": rating_commitment,
-    }
-    if hashlib.sha256(json.dumps(commitment, sort_keys=True).encode()).hexdigest() != seal:
-        raise ValueError("Live holdout no longer matches its exact seal")
-    if len({e.subject for e in entries}) < (
-        FIXTURE_MIN_SUBJECTS if study.fixture_only else REAL_MIN_SUBJECTS
-    ):
-        raise ValueError("Holdout subject floor")
+    if any({entry.pixel_sha256, entry.byte_sha256} & development for entry in entries):
+        raise ValueError("Holdout photograph is not independent")
     return Snapshot(
         study.id,
         study.fixture_only,
@@ -272,13 +137,14 @@ def check_snapshot(
         study.revision,
         aware(registered.created_at),
         until,
+        approval.id,
         actor,
-        tuple(entries),
+        entries,
     )
 
 
 def checked_candidate(
-    plan: Plan, candidate: Path, snapshot: Snapshot, settings: Settings
+    plan: Plan, candidate: Path, settings: Settings, *, fixture: bool
 ) -> tuple[NativeHead, Manifest]:
     # This is evaluation of a pinned development candidate, deliberately not the
     # consumer engine loader or a release-gate override on a serving path.
@@ -290,12 +156,11 @@ def checked_candidate(
     created = datetime.fromisoformat(item.created_at)
     if (
         created.tzinfo is None
-        or created > snapshot.registered_at
         or item.encoder != plan.encoder
         or item.native_scale != (1, 5)
         or item.collection_sha256 != plan.development_collection_sha256
-        or item.collection.synthetic != snapshot.fixture
-        or (not snapshot.fixture and item.encoder != DINOV2)
+        or item.collection.synthetic != fixture
+        or (not fixture and item.encoder != DINOV2)
     ):
         raise ValueError("Candidate does not match the preregistered development artifact")
     EngineRegistry.check_policy(
@@ -308,12 +173,39 @@ def checked_candidate(
             commercial_allowed=False,
             research_allowed=True,
             production_enabled=False,
-            synthetic=snapshot.fixture,
+            synthetic=fixture,
         ),
         production=False,
         purpose="research",
     )
     return head, item
+
+
+def readiness(plan: Plan, candidate: Path, settings: Settings, *, fixture: bool) -> dict[str, Any]:
+    """Check the pinned candidate on generated pixels without a holdout connection."""
+    if not settings.research_mode or (
+        fixture
+        and settings.api_environment
+        not in {
+            "development",
+            "test",
+        }
+    ):
+        raise ValueError("Technical readiness unavailable in this environment")
+    head, _ = checked_candidate(plan, candidate, settings, fixture=fixture)
+    extractor = create_extractor(plan.encoder, settings.private_model_root / "pretrained")
+    payload = BytesIO()
+    Image.new("RGB", (224, 224), (48, 96, 144)).save(payload, format="PNG")
+    features = np.asarray(extractor.extract_batch([payload.getvalue()]), dtype=np.float64)
+    predictions = head.predict(features)
+    if predictions.shape != (1,) or not np.isfinite(predictions).all():
+        raise ValueError("Invalid generated readiness probe")
+    return {
+        "status": "technical_ready",
+        "candidate_manifest_sha256": plan.candidate_manifest_sha256,
+        "fixture_only": fixture,
+        "authorization_checked": False,
+    }
 
 
 def read_payload(store: PrivateArtifactStore, study_id: UUID, entry: Entry) -> bytes:
@@ -397,7 +289,9 @@ def run(
         if records(session, study, STARTED):
             raise ValueError("An evaluation attempt was already claimed")
 
-    head, _ = checked_candidate(plan, candidate, snapshot, data.settings)
+    head, manifest = checked_candidate(plan, candidate, data.settings, fixture=fixture)
+    if datetime.fromisoformat(manifest.created_at) > snapshot.registered_at:
+        raise ValueError("Candidate does not predate plan registration")
     extractor = create_extractor(plan.encoder, data.settings.private_model_root / "pretrained")
     store = PrivateArtifactStore(data.settings.private_upload_root / "study-holdout")
     # A no-inference preflight checks actual stored artifacts and decoded duplicates.
@@ -428,6 +322,7 @@ def run(
             "individual_results_written": False,
         }
 
+    binding = {"plan_sha256": pin, "seal_sha256": seal, "approval_id": str(snapshot.approval_id)}
     with data.sessions.begin() as session:
         study, current = checked(session)
         if current != snapshot or records(session, study, STARTED):
@@ -437,7 +332,7 @@ def run(
                 study_id=study.id,
                 actor_ref=snapshot.actor_ref,
                 action=STARTED,
-                details={"plan_sha256": pin, "seal_sha256": seal},
+                details=binding,
             )
         )
 
@@ -466,7 +361,7 @@ def run(
             or records(session, study, COMPLETED)
             or attempt is None
             or attempt.actor_ref != snapshot.actor_ref
-            or attempt.details != {"plan_sha256": pin, "seal_sha256": seal}
+            or attempt.details != binding
         ):
             raise ValueError("Holdout changed before report publication")
         session.add(
@@ -474,7 +369,7 @@ def run(
                 study_id=study.id,
                 actor_ref=snapshot.actor_ref,
                 action=COMPLETED,
-                details={"plan_sha256": pin, "seal_sha256": seal, "report": report},
+                details={**binding, "report": report},
             )
         )
     with data.sessions.begin() as session:
@@ -487,15 +382,23 @@ def run(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan-sha256", required=True)
-    parser.add_argument("--seal-sha256", required=True)
+    parser.add_argument("--seal-sha256")
     parser.add_argument("--candidate-dir", required=True, type=Path)
     parser.add_argument("--mode", required=True, choices=("fixture", "real"))
-    parser.add_argument("--preflight-only", action="store_true")
+    stage = parser.add_mutually_exclusive_group()
+    stage.add_argument("--preflight-only", action="store_true")
+    stage.add_argument("--readiness-only", action="store_true")
     args = parser.parse_args()
+    if not args.readiness_only and args.seal_sha256 is None:
+        parser.error("--seal-sha256 is required for preflight and evaluation")
     engine = None
     try:
         plan = parse_plan(sys.stdin.buffer.read(MAX_PLAN_BYTES + 1), args.plan_sha256)
         settings = Settings()
+        if args.readiness_only:
+            result = readiness(plan, args.candidate_dir, settings, fixture=args.mode == "fixture")
+            print(json.dumps(result, sort_keys=True, allow_nan=False))
+            return 0
         engine = build_engine(settings)
         data = Studies(sessionmaker(engine, expire_on_commit=False), settings)
         result = run(
