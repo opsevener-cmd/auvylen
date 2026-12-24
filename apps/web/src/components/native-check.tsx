@@ -11,7 +11,7 @@ const box = "rounded-lg border border-black/10 bg-white/70 p-5";
 type Selected = {file: File; url: string};
 const message = (failure: unknown) => failure instanceof Error ? failure.message : "Service temporarily unavailable.";
 
-/** A standalone Auvylen model. Never sends a photo to the Gemini check. */
+/** An Auvylen model. Order: 18+ step, terms, upload, Gemini screening, then our own score. */
 export function NativeCheck({slug}: {slug: string}) {
   const {t} = useI18n();
   const copy = photoModelCopy[slug];
@@ -20,7 +20,7 @@ export function NativeCheck({slug}: {slug: string}) {
   const [signedOut, setSignedOut] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [adult, setAdult] = useState(false);
+  const [gate, setGate] = useState<"ask" | "adult" | "minor">("ask"); // Asked on every visit.
   const [agreed, setAgreed] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [selected, setSelected] = useState<Selected[]>([]);
@@ -70,21 +70,28 @@ export function NativeCheck({slug}: {slug: string}) {
       <p className="mt-4 flex gap-5"><Link className="button-primary" href="/login">{t("Sign in")}</Link><Link className="underline" href="/register">{t("Create account")}</Link></p></>}
     {!signedOut && !model && !error && <p className="mt-6">{t("Loading…")}</p>}
     {model && !model.available && <div role="status" className={`mt-6 ${box}`}>
-      <p>{t(model.reason === "safeguards_pending" ? "{name} isn't open yet. We're finishing its own safety checks first." : "{name} is not available right now.", {name})}</p>
+      <p>{t(model.reason === "paused" ? "Photo checks are paused until tomorrow. Please come back then." : "{name} is not available right now.", {name})}</p>
       <Link className="button-secondary mt-4 inline-flex" href="/photo-check/gemini">{t("Use {name}", {name: t(photoModelCopy.gemini.name)})}</Link>
     </div>}
-    {model?.available && model.consent_required && <div className={`mt-6 ${box}`}>
+    {model?.available && gate === "ask" && <div className={`mt-6 ${box}`} role="group" aria-labelledby="age-gate">
+      <h2 id="age-gate" className="text-xl">{t("Are you 18 or older?")}</h2>
+      <p className="mt-3 leading-7">{t("Auvylen V1 is for adults only, and only for photos of yourself.")}</p>
+      <div className="mt-5 flex flex-wrap gap-3"><button className="button-primary" onClick={() => setGate("adult")}>{t("Yes, I'm 18 or older")}</button>
+        <button className="button-secondary" onClick={() => setGate("minor")}>{t("No, I'm under 18")}</button></div>
+    </div>}
+    {model?.available && gate === "minor" && <div className={`mt-6 ${box}`} role="status"><p>{t("You need to be 18 or older to use Auvylen V1.")}</p>
+      <Link className="button-secondary mt-4 inline-flex" href="/">{t("Home")}</Link></div>}
+    {model?.available && gate === "adult" && model.consent_required && <div className={`mt-6 ${box}`}>
       <h2 className="text-xl">{t("Before you start")}</h2>
-      <p className="mt-3 leading-7">{t("Auvylen checks your photos on its own server and gives each one a score. Photos and scores are not saved, and nothing is sent to Google.")}</p>
+      <p className="mt-3 leading-7">{t("Your photos are first sent to Google's Gemini API (paid tier). It checks that each photo is clear, shows one person and does not appear to show anyone under 18. Google doesn't use them to train its models and keeps requests for up to 55 days, only to prevent abuse and meet legal requirements. Auvylen's own model then gives the score. Auvylen does not save your photos or scores.")}</p>
       <p className="mt-3 leading-7">{t("Only upload photos of yourself. You must be 18 or older.")}</p>
-      <label className="mt-4 flex items-start gap-3"><input className="mt-1.5" type="checkbox" checked={adult} onChange={event => setAdult(event.target.checked)}/>{t("I am 18 or older.")}</label>
-      <label className="mt-2 flex items-start gap-3"><input className="mt-1.5" type="checkbox" checked={agreed} onChange={event => setAgreed(event.target.checked)}/>{t("I agree that Auvylen analyses my appearance in these photos to give a score.")}</label>
-      <button className="button-primary mt-5" disabled={!adult || !agreed || busy} onClick={() => void run(async () => {
+      <label className="mt-2 flex items-start gap-3"><input className="mt-1.5" type="checkbox" checked={agreed} onChange={event => setAgreed(event.target.checked)}/>{t("I agree that my photos are sent to Google's Gemini API for this check, and that Auvylen analyses my appearance to give a score.")}</label>
+      <button className="button-primary mt-5" disabled={!agreed || busy} onClick={() => void run(async () => {
         await photoCheckRequest(`/models/${slug}/consent`, z.object({accepted: z.boolean()}), {consent_version: nativeConsentVersion, adult_confirmed: true, processing_accepted: true});
         load();
       })}>{t("Accept and continue")}</button>
     </div>}
-    {model?.available && !model.consent_required && !result && <div className={`mt-6 ${box}`}>
+    {model?.available && gate === "adult" && !model.consent_required && !result && <div className={`mt-6 ${box}`}>
       <p>{t("Choose 1 to 5 photos of yourself (JPEG or PNG)")}</p>
       <label className="button-secondary mt-3 inline-flex cursor-pointer">{t(selected.length ? "Choose different photos" : "Choose photos")}
         <input className="sr-only" type="file" disabled={busy} accept="image/jpeg,image/png" multiple aria-label={t("Choose 1 to 5 photos of yourself (JPEG or PNG)")} onChange={event => choose(event.target.files)}/></label>

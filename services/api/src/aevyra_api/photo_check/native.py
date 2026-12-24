@@ -1,7 +1,8 @@
-"""Standalone Auvylen models: own switch, consent and safeguards. Never calls Gemini.
+"""Auvylen's own models: own switch and consent. Gemini screens each photo first (owner
+decision 2026-12-24); only photos it does not refuse are scored, and only by our model.
 
 A later model (V2) is one more entry in NATIVE_MODELS. It brings its own version, private
-directory, release review and score range, and it inherits every check below.
+directory, release review and score range, and it inherits the screening and every check below.
 """
 
 import logging
@@ -31,7 +32,7 @@ from aevyra_api.commercial.state import DomainError
 from aevyra_api.config import Settings
 from aevyra_api.photo_check.beta import check_release, inference_lock
 from aevyra_api.photo_check.models import PhotoCheckConsent
-from aevyra_api.photo_check.safeguards import REVIEWED, Safeguards, complete, first_refusal
+from aevyra_api.photo_check.service import PhotoCheckService, prepare_photo
 
 logger = logging.getLogger("aevyra.photo_check.native")
 
@@ -85,16 +86,13 @@ class NativeCheckService:
         sessions: sessionmaker[Session],
         settings: Settings,
         model: NativeModel,
-        safeguards: Safeguards = REVIEWED,
+        screener: PhotoCheckService,
     ) -> None:
         self.sessions, self.settings, self.model = sessions, settings, model
-        self.safeguards = safeguards
+        self.screener = screener
 
     def availability(self) -> ModelAvailability:
         root = self.model.root(self.settings)
-        # Checked before the switch, so that a stray switch file can never expose a score.
-        if not complete(self.safeguards):
-            return "safeguards_pending"
         if not self.model.switch(self.settings).is_file():
             return "disabled"
         if not all((root / name).is_file() for name in self.model.files):
@@ -103,6 +101,11 @@ class NativeCheckService:
             self.model.check_release(root, self.settings.api_environment != "test")
         except (OSError, ValidationError, EnginePolicyError):
             return "not_approved"
+        if self.screener.configuration() != "ready":
+            return "screening_unavailable"
+        with self.sessions() as session:
+            if self.screener.paused(session, self.screener.today()):
+                return "paused"
         return "ready"
 
     def consented(self, session: Session, user: UUID) -> bool:
@@ -159,17 +162,19 @@ class NativeCheckService:
                 raise DomainError("native_check_consent_required", 403)
 
     def analyze(self, user: UUID, payloads: Sequence[bytes]) -> NativeCheckResult:
-        """Validated uploads only. Photos stay in memory, and no result is stored."""
+        """Validated uploads only. Our server stores neither the photos nor the scores."""
         if not 1 <= len(payloads) <= MAX_PHOTOS:
             raise DomainError("photo_check_invalid_photos", 422)
         self.check_submit(user)
         low, high = self.model.scale
         photos: list[NativeCheckPhoto] = []
         try:
+            # Before the local lock, so a slow Gemini reply does not block other work.
+            refusals = self.screener.screen(user, [prepare_photo(item) for item in payloads])
+            self.require_ready()
             with inference_lock:
                 predictor: Predictor | None = None
-                for index, payload in enumerate(payloads):
-                    refusal = first_refusal(self.safeguards, payload)
+                for index, (payload, refusal) in enumerate(zip(payloads, refusals, strict=True)):
                     score = raw = None
                     if refusal is None:
                         predictor = predictor or self.model.load(self.model.root(self.settings))
@@ -182,6 +187,13 @@ class NativeCheckService:
                             index=index, refusal_reason=refusal, score=score, raw_score=raw
                         )
                     )
+        except DomainError as error:
+            if error.detail.startswith("native_check_"):
+                raise
+            paused = error.detail == "photo_check_paused"
+            raise DomainError(
+                "native_check_paused" if paused else "native_check_failed", 503
+            ) from None
         except Exception as error:
             # One failure withholds every score. Never log the photo, user or error text.
             logger.warning(

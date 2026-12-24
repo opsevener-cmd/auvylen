@@ -39,8 +39,8 @@ would always refuse, wasting the whole campaign.
    sealed. They now stop counting, raters are not given them, and the publish form warns first.
 3. **Disabled or erased accounts** were still counted. They are now left out.
 4. **More than 300 portraits** could be sealed. The seal is now refused above the evaluator's limit.
-5. **The website blocked both custodian evaluation requests**, so a custodian could not have used
-   them on the live site. They are now allowed and have a form, with English and Chinese text.
+5. **The development and test proxy blocked both custodian evaluation requests.** The live site
+   was not affected, because Caddy sends `/api` straight to the API. They are now allowed and have a form, with English and Chinese text.
 6. **A seal could look valid when it was not**, for example between expiry and cleanup. The page
    now checks the seal against the current data.
 

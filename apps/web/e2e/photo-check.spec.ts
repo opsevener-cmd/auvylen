@@ -119,7 +119,7 @@ test("photo check: consent, own-face confirmation, quota, appearance, hidden AI 
   await expect(page.getByText("选择照片", {exact: true})).toBeVisible();
 });
 
-test("photo check entrances: two labelled models, independent availability, standalone V1 flow", async ({page}) => {
+test("photo check entrances: two labelled models, independent availability, 18+ step and V1 flow", async ({page}) => {
   const stamp = `${Date.now()}`;
   await page.goto("/photo-check");
   await expect(page.getByText("Sign in to check your photos.")).toBeVisible();
@@ -129,23 +129,22 @@ test("photo check entrances: two labelled models, independent availability, stan
   await page.getByLabel("Password", {exact: true}).fill(`test-only-photo-password-${stamp}`);
   await page.getByRole("button", {name: "Create account", exact: true}).click();
   await expect(page.getByText("Balance: 0 Credits", {exact: true})).toBeVisible();
-  // The real API: Gemini is switched off here, and V1 honestly waits for its own safety checks.
+  // The real API: both are switched off here.
   await page.goto("/photo-check");
-  await expect(page.getByText("Not available right now", {exact: true})).toBeVisible();
-  await expect(page.getByText("Coming later", {exact: true})).toBeVisible();
+  await expect(page.getByText("Not available right now", {exact: true})).toHaveCount(2);
   await page.getByRole("link", {name: "About Auvylen V1"}).click();
-  await expect(page.getByText("Auvylen V1 isn't open yet. We're finishing its own safety checks first.")).toBeVisible();
+  await expect(page.getByText("Auvylen V1 is not available right now.")).toBeVisible();
   await expect(page.getByLabel("Choose 1 to 5 photos of yourself (JPEG or PNG)")).toHaveCount(0);
 
-  // The interface once V1 is ready, with mocked replies. Gemini routes must never be called.
+  // The interface once V1 is ready, with mocked replies. The Gemini check's own routes stay unused.
   let consented = false;
   const geminiCalls: string[] = [];
   page.on("request", request => {if (/photo-check\/(status|consent|analyses)$/.test(request.url())) geminiCalls.push(request.url());});
   const model = (slug: string, kind: string, ready: boolean) => ({slug, kind, version: "test-v1", available: ready, reason: ready ? "ready" : "disabled",
-    consent_version: "auvylen-native-v1", consent_required: !consented, scale: kind === "native" ? [1, 7] : null});
+    consent_version: "auvylen-v1-screened-v1", consent_required: !consented, scale: kind === "native" ? [1, 7] : null});
   await page.route("**/api/v1/photo-check/models", route => route.fulfill({json: [model("gemini", "hosted", false), model("auvylen-v1", "native", true)]}));
   await page.route("**/models/auvylen-v1/consent", route => {
-    expect(route.request().postDataJSON()).toEqual({consent_version: "auvylen-native-v1", adult_confirmed: true, processing_accepted: true});
+    expect(route.request().postDataJSON()).toEqual({consent_version: "auvylen-v1-screened-v1", adult_confirmed: true, processing_accepted: true});
     consented = true; return route.fulfill({json: {accepted: true}});
   });
   await page.route("**/models/auvylen-v1/analyses", route => {
@@ -154,10 +153,17 @@ test("photo check entrances: two labelled models, independent availability, stan
       {index: 0, refusal_reason: null, score: 3.25, raw_score: 3.25}, {index: 1, refusal_reason: "cannot_analyse", score: null, raw_score: null}]}});
   });
   await page.goto("/photo-check");
-  await page.getByRole("link", {name: "Use Auvylen V1"}).click(); // Works while Gemini is off.
-  await expect(page.getByText("nothing is sent to Google", {exact: false})).toBeVisible();
-  await page.getByLabel("I am 18 or older.").check();
-  await page.getByLabel("I agree that Auvylen analyses my appearance in these photos to give a score.").check();
+  await page.getByRole("link", {name: "Use Auvylen V1"}).click();
+  // The 18+ step comes before everything else, and "No" ends there.
+  await expect(page.getByRole("heading", {name: "Are you 18 or older?"})).toBeVisible();
+  await expect(page.getByRole("button", {name: "Accept and continue"})).toHaveCount(0);
+  await page.getByRole("button", {name: "No, I'm under 18"}).click();
+  await expect(page.getByText("You need to be 18 or older to use Auvylen V1.")).toBeVisible();
+  await expect(page.getByRole("button", {name: "Accept and continue"})).toHaveCount(0);
+  await page.reload();
+  await page.getByRole("button", {name: "Yes, I'm 18 or older"}).click();
+  await expect(page.getByText("first sent to Google's Gemini API", {exact: false})).toBeVisible();
+  await page.getByLabel("I agree that my photos are sent to Google's Gemini API for this check, and that Auvylen analyses my appearance to give a score.").check();
   await page.getByRole("button", {name: "Accept and continue"}).click();
   await page.getByLabel("Choose 1 to 5 photos of yourself (JPEG or PNG)").setInputFiles([0, 1].map(i => ({name: `v${i}.png`, mimeType: "image/png", buffer: png})));
   const run = page.getByRole("button", {name: "Check my photos"});

@@ -78,12 +78,12 @@ describe("photo model entrances", () => {
   const result = {model: "auvylen-v1", version: "v", scale: [1, 7], created_at: "2026-12-24T00:00:00Z", photos: [photo]};
   it("accepts a score or a refusal, never both or an out-of-range score", () => {
     expect(nativeResultSchema.safeParse(result).success).toBe(true);
-    for (const bad of [{...photo, refusal_reason: "blurry"}, {...photo, score: null}, {...photo, score: 8}])
+    for (const bad of [{...photo, refusal_reason: "low_quality"}, {...photo, score: null}, {...photo, score: 8}])
       expect(nativeResultSchema.safeParse({...result, photos: [bad]}).success).toBe(false);
   });
   it("translates every entrance, state and refusal", () => {
     const keys = [...Object.values(photoModelCopy).flatMap(copy => [copy.maker, copy.summary]), ...Object.values(nativeRefusals),
-      ...(["ready", "paused", "safeguards_pending", "not_approved"] as const).map(modelState), ...Object.values(photoCheckErrors)];
+      ...(["ready", "paused", "screening_unavailable", "not_approved"] as const).map(modelState), ...Object.values(photoCheckErrors)];
     for (const key of keys) expect(translate("zh-CN", key), key).not.toBe(key);
   });
 });

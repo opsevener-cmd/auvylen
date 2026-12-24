@@ -29,10 +29,13 @@ from aevyra_contracts.photo_check import (
     CONSENT_VERSION,
     CRITERIA,
     MAX_PHOTOS,
+    NATIVE_CONSENT_VERSION,
+    NATIVE_DAILY_LIMIT,
     QUALITY_GATE,
     Availability,
     Funding,
     Language,
+    NativeRefusal,
     PhotoAppearance,
     PhotoCheckConsentRequest,
     PhotoCheckPhoto,
@@ -60,6 +63,7 @@ from aevyra_api.photo_check.gemini import (
     ESTIMATOR,
     MAX_TIP_CHARS,
     PROMPT_VERSION,
+    Assessment,
     GeminiPhotoQuality,
     ModelPhoto,
     PhotoQualityProvider,
@@ -82,6 +86,9 @@ RESULT_RETENTION = timedelta(days=30)
 STALE_RESERVATION = timedelta(minutes=10)
 PROVIDER_LONG_EDGE = 1024
 Tier = Literal["default", "advanced"]
+# Marks a screening for an Auvylen model in the spend ledger. Such a row has no funding, so it
+# never counts towards the photo check quota or Credits, and it never stores a result.
+SCREENING = f"{PROMPT_VERSION}/v1-screen"
 
 
 @dataclass(frozen=True)
@@ -347,7 +354,11 @@ class PhotoCheckService:
         return (
             session.scalar(
                 select(PhotoCheckAnalysis.id)
-                .where(PhotoCheckAnalysis.user_id == user, PhotoCheckAnalysis.status == "COMPLETED")
+                .where(
+                    PhotoCheckAnalysis.user_id == user,
+                    PhotoCheckAnalysis.status == "COMPLETED",
+                    PhotoCheckAnalysis.prompt_version != SCREENING,
+                )
                 .limit(1)
             )
             is not None
@@ -500,19 +511,34 @@ class PhotoCheckService:
         photos: int,
         language: Language,
         roast: RoastLevel,
-    ) -> tuple[UUID, date, Funding, int, RoastLevel, ModelChoice]:
+        *,
+        screening: bool = False,
+    ) -> tuple[UUID, date, Funding | None, int, RoastLevel, ModelChoice]:
         day = self.today()
         analysis_id: UUID | None = None
         with self.sessions.begin() as session:
             budget = self._budget_row(session, day)
             self._sweep(session)
-            if not self.consented(session, user):
+            if screening:
+                # The caller checked the Auvylen model's own consent. The budget row is locked,
+                # so concurrent requests cannot pass the daily limit.
+                used = self._active(
+                    session,
+                    user,
+                    PhotoCheckAnalysis.day == day,
+                    PhotoCheckAnalysis.prompt_version == SCREENING,
+                )
+                if used >= NATIVE_DAILY_LIMIT:
+                    raise DomainError("native_check_daily_limit", 429)
+            elif not self.consented(session, user):
                 raise DomainError("photo_check_consent_required", 403)
             if roast != "off" and not self.roast_available(session, user):
                 roast = "off"  # The first check stays friendly.
-            funding = self._funding(session, user, day)
+            funding = None if screening else self._funding(session, user, day)
             # The model follows the funding, and the reservation uses that model's prices.
-            choice = model_choice(self.settings, tier_for(funding))
+            choice = model_choice(
+                self.settings, "default" if funding is None else tier_for(funding)
+            )
             amount = self.reservation(ESTIMATOR, photos, choice)
             cost = self.settings.photo_check_credit_cost if funding == "credits" else 0
             if cost:
@@ -536,8 +562,8 @@ class PhotoCheckService:
                     photo_count=photos,
                     language=language,
                     model=choice.model,
-                    prompt_version=PROMPT_VERSION,
-                    consent_version=CONSENT_VERSION,
+                    prompt_version=SCREENING if screening else PROMPT_VERSION,
+                    consent_version=NATIVE_CONSENT_VERSION if screening else CONSENT_VERSION,
                     reserved_micro_usd=amount,
                     funding=funding,
                     credits_charged=cost,
@@ -608,9 +634,68 @@ class PhotoCheckService:
         analysis_id, day, funding, cost, roast, choice = self._reserve(
             user, len(images), language, roast
         )
+        assert funding is not None  # Only a screening has none.
+        assessment = self._assess(analysis_id, day, choice, images, language, roast)
+        photos = ranked_photos(assessment.photos, roast)
+        created = now()
+        result: dict[str, object] = {"photos": [photo.model_dump(mode="json") for photo in photos]}
+        self._settle(analysis_id, day, assessment.usage, result, None, choice)
+        logger.info("photo_check_completed", extra={"analysis_id": str(analysis_id)})
+        with self.sessions() as session:
+            signup, weekly = self.free_remaining(session, user, day)
+        return PhotoCheckResult(
+            id=analysis_id,
+            photos=photos,
+            engine=ENGINE,
+            model=choice.model,
+            advanced=choice.tier == "advanced",
+            prompt_version=PROMPT_VERSION,
+            created_at=created,
+            funding=funding,
+            credits_charged=cost,
+            free_checks_now=signup + weekly,
+            next_free_on=None if funding == "owner" else self.next_free_on(signup, weekly, day),
+        )
+
+    def screen(self, user: UUID, images: Sequence[bytes]) -> list[NativeRefusal | None]:
+        """Whether an Auvylen model may score each photo. Same prompt, refusals and quality
+        gate as the photo check. Gemini's scores and comments are discarded, never returned,
+        stored or passed on. The possible-minor answer can only refuse a photo; adulthood
+        always comes from the user's own statement.
+        """
+        if not 1 <= len(images) <= MAX_PHOTOS:
+            raise DomainError("photo_check_invalid_photos", 422)
+        if self.configuration() != "ready":
+            raise DomainError("native_check_unavailable", 503)
+        analysis_id, day, _, _, _, choice = self._reserve(
+            user, len(images), "en", "off", screening=True
+        )
+        assessment = self._assess(analysis_id, day, choice, images, "en", "off")
+        self._settle(analysis_id, day, assessment.usage, None, None, choice)
+        verdicts: dict[int, NativeRefusal | None] = {
+            photo.index: photo.refusal_reason
+            if photo.refusal_reason is not None
+            else (None if photo.quality_passed else "low_quality")
+            for photo in ranked_photos(assessment.photos)
+        }
+        # A photo without exactly one answer must never be scored.
+        if sorted(verdicts) != list(range(len(images))) or len(assessment.photos) != len(images):
+            raise ValueError("Incomplete screening")
+        return [verdicts[index] for index in range(len(images))]
+
+    def _assess(
+        self,
+        analysis_id: UUID,
+        day: date,
+        choice: ModelChoice,
+        images: Sequence[bytes],
+        language: Language,
+        roast: RoastLevel,
+    ) -> Assessment:
+        """One provider call. A failure settles the reservation and refunds any Credits."""
         try:
             provider = self.provider_factory(self.settings, choice)
-            assessment = provider.assess(images, language, roast)
+            return provider.assess(images, language, roast)
         except ProviderError as error:
             self._settle(analysis_id, day, error.usage, None, error.reason, choice)
             logger.error(
@@ -632,23 +717,3 @@ class PhotoCheckService:
                 extra={"analysis_id": str(analysis_id), "error_type": type(error).__name__},
             )
             raise
-        photos = ranked_photos(assessment.photos, roast)
-        created = now()
-        result: dict[str, object] = {"photos": [photo.model_dump(mode="json") for photo in photos]}
-        self._settle(analysis_id, day, assessment.usage, result, None, choice)
-        logger.info("photo_check_completed", extra={"analysis_id": str(analysis_id)})
-        with self.sessions() as session:
-            signup, weekly = self.free_remaining(session, user, day)
-        return PhotoCheckResult(
-            id=analysis_id,
-            photos=photos,
-            engine=ENGINE,
-            model=choice.model,
-            advanced=choice.tier == "advanced",
-            prompt_version=PROMPT_VERSION,
-            created_at=created,
-            funding=funding,
-            credits_charged=cost,
-            free_checks_now=signup + weekly,
-            next_free_on=None if funding == "owner" else self.next_free_on(signup, weekly, day),
-        )
