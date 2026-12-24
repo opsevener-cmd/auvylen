@@ -27,8 +27,8 @@ The 15 fake scores are seeded in the test database to test the aggregate evaluat
 without assignment timing. It checks preflight, one-shot prediction, aggregate
 retrieval and two withdrawal cases. It does not test actual human accuracy,
 independence of real people, DINOv2 performance on the VPS, or the full collection UI.
-The collection team separately rehearses real API routes and UI in fixture mode,
-including assignments, expiry, withdrawal and access restrictions. Do not reuse
+The collection routes and pages, including assignments, expiry, withdrawal and access
+restrictions, are rehearsed separately in `test_holdout_rehearsal.py` and the study browser test. Do not reuse
 production credentials, volunteers or pictures in either rehearsal.
 
 ## Before any real recruitment (still blocked)
@@ -75,6 +75,10 @@ pinning. A fingerprint list is sensitive; keep the plan private and out of Git a
 Exact SHA-256 of the JSON file bytes is the plan pin. The exact pinned candidate
 manifest must predate plan registration. Store the immutable candidate in the private
 model volume (not the web/proxy containers).
+
+The custodian normally uses the **Sealed evaluation** section of the study page, which calls
+the two routes below. Collection enforces the same limits as the evaluator: see the
+[campaign runbook](holdout-campaign.md) and the [rehearsal report](holdout-rehearsal-report.md).
 
 Use the signed-in **designated custodian** account (not Owner), fresh authentication
 and the existing CSRF/Origin mechanism to call these authenticated JSON routes.

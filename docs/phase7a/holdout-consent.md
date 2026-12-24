@@ -14,7 +14,8 @@ It differs from the development sample in four ways:
 - An independent custodian, not the Owner, checks age and reviews portraits.
 - It explains that withdrawal cancels a frozen test set.
 
-The text says the test copy is deleted within `[N]` days. No evaluation tool exists yet; see
+The text says the test copy is deleted within `[N]` days. The evaluator reads the stored portraits
+in place and writes no copy; see
 [holdout-campaign.md](holdout-campaign.md#what-is-still-missing).
 
 ## English

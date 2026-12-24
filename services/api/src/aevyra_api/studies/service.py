@@ -6,16 +6,18 @@ import json
 import logging
 import re
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Literal, cast
 from uuid import UUID, uuid4
 
 from aevyra_contracts.studies import (
+    HOLDOUT_MAX_PORTRAITS,
     HOLDOUT_MIN_RATERS,
     HOLDOUT_TARGET_SUBJECTS,
     AssignmentView,
     ConsentPublish,
     ConsentView,
+    HoldoutEvaluationState,
     HoldoutProgress,
     MemberReview,
     MemberView,
@@ -435,6 +437,7 @@ class Studies:
                     custodian = session.get(User, study.custodian_id)
                     if custodian is None or not self.manages(session, study, custodian):
                         raise DomainError("study_custodian_required", 409)
+                    self.require_plan(session, study)
                 study.status = "OPEN"
             elif body.action in {"pause", "close"}:
                 study.status = "PAUSED" if body.action == "pause" else "CLOSED"
@@ -458,34 +461,11 @@ class Studies:
                     and len({p.member_id for p in rows}) < HOLDOUT_TARGET_SUBJECTS
                 ):
                     raise DomainError("study_holdout_incomplete", 409)
+                if len(rows) > HOLDOUT_MAX_PORTRAITS:
+                    raise DomainError("study_holdout_too_large", 409)
+                self.require_plan(session, study)
                 # Only the digest is returned; no holdout labels/identities leave custody.
-                snapshot = {
-                    "study": str(study.id),
-                    "revision": study.revision,
-                    "photos": [
-                        (
-                            str(p.id),
-                            str(cast(Member, session.get(Member, p.member_id)).person_id),
-                            p.sha256,
-                            p.artifact_sha256,
-                            str(p.consent_id),
-                            p.pose,
-                            p.lighting,
-                        )
-                        for p in rows
-                    ],
-                    "ratings": [
-                        (
-                            str(a.id),
-                            str(a.photo_id),
-                            str(cast(Member, session.get(Member, a.member_id)).person_id),
-                            a.score,
-                            str(a.consent_id),
-                        )
-                        for a in ratings
-                    ],
-                }
-                digest = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
+                digest = self.seal_digest(session, study, eligible_rows)
                 self.log(
                     session,
                     user.id,
@@ -510,19 +490,93 @@ class Studies:
         minimum = self.settings.study_export_min_raters
         return minimum if study.fixture_only else max(minimum, HOLDOUT_MIN_RATERS)
 
+    def seal_digest(
+        self, session: Session, study: Study, rows: list[tuple[Photo, list[Assignment]]]
+    ) -> str:
+        """The exact commitment that the sealed evaluator recomputes independently."""
+
+        def person(member_id: UUID | None) -> str:
+            return str(cast(Member, session.get(Member, member_id)).person_id)
+
+        snapshot = {
+            "study": str(study.id),
+            "revision": study.revision,
+            "photos": [
+                (
+                    str(p.id),
+                    person(p.member_id),
+                    p.sha256,
+                    p.artifact_sha256,
+                    str(p.consent_id),
+                    p.pose,
+                    p.lighting,
+                )
+                for p, _ in rows
+            ],
+            "ratings": [
+                (str(a.id), str(a.photo_id), person(a.member_id), a.score, str(a.consent_id))
+                for _, votes in rows
+                for a in votes
+            ],
+        }
+        return hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
+
+    def require_plan(self, session: Session, study: Study) -> None:
+        """A real holdout without a plan from before its first portrait can never be evaluated."""
+        from aevyra_api.studies.holdout_control import REGISTERED, records
+
+        if not study.fixture_only and records(session, study, REGISTERED) is None:
+            raise DomainError("study_evaluation_plan_required", 409)
+
+    def evaluation_state(self, session: Session, study: Study) -> HoldoutEvaluationState:
+        from aevyra_api.studies import holdout_control as control
+
+        try:
+            control.gate(self.settings, study)
+            available = True
+        except DomainError:
+            available = False
+        stages: tuple[
+            tuple[Literal["registered", "approved", "started", "completed"], str], ...
+        ] = (
+            ("registered", control.REGISTERED),
+            ("approved", control.APPROVED),
+            ("started", control.STARTED),
+            ("completed", control.COMPLETED),
+        )
+        found = {name: control.records(session, study, action) for name, action in stages}
+        plan, approval = found["registered"], found["approved"]
+        # Never copies the report: only the custodian's audit holds it.
+        return HoldoutEvaluationState(
+            available=available,
+            stage=next((name for name, _ in reversed(stages) if found[name]), "none"),
+            plan_sha256=None if plan is None else str(plan.details["plan_sha256"]),
+            candidate_manifest_sha256=None
+            if plan is None
+            else str(plan.details["candidate_manifest_sha256"]),
+            valid_until=None
+            if approval is None
+            else datetime.fromisoformat(str(approval.details["valid_until"])),
+        )
+
     def holdout_progress(self, session: Session, study: Study) -> HoldoutProgress:
         """Aggregate counts for the Owner and custodian; the same eligibility rule as sealing."""
-        from aevyra_api.studies.exports import eligible
+        from aevyra_api.studies.exports import current_consent, eligible, open_account
 
         need = self.holdout_min_raters(study)
         members = list(
             session.scalars(
-                select(Member).where(Member.study_id == study.id, Member.active.is_(True))
+                select(Member).where(
+                    Member.study_id == study.id, Member.active.is_(True), open_account()
+                )
             )
         )
+        consent = session.scalar(select(current_consent(study.id)))
         people = [m for m in members if m.role != "custodian"]
         verified = {
-            role: {m.id for m in people if m.role == role and m.approved}
+            role: {
+                m.id for m in people if m.role == role and m.approved and m.consent_id == consent
+            }
             for role in ("contributor", "rater")
         }
         photos = list(
@@ -536,7 +590,11 @@ class Studies:
             )
         )
         approved = [
-            p for p in photos if p.review == "APPROVED" and p.member_id in verified["contributor"]
+            p
+            for p in photos
+            if p.review == "APPROVED"
+            and p.consent_id == consent
+            and p.member_id in verified["contributor"]
         ]
         votes: dict[UUID, int] = dict(
             session.execute(
@@ -545,12 +603,14 @@ class Studies:
                     Assignment.study_id == study.id,
                     Assignment.status == "SAVED",
                     Assignment.repeat.is_(False),
+                    Assignment.consent_id == consent,
                     Assignment.member_id.in_(verified["rater"]),
                 )
                 .group_by(Assignment.photo_id)
             ).all()
         )
-        complete = [p for p, _ in eligible(session, study, min_raters=need)]
+        rows = eligible(session, study, min_raters=need)
+        complete = [p for p, _ in rows]
         custodian = session.get(User, study.custodian_id) if study.custodian_id else None
         return HoldoutProgress(
             target_subjects=HOLDOUT_TARGET_SUBJECTS,
@@ -559,13 +619,19 @@ class Studies:
             members_waiting=sum(not m.approved for m in people),
             verified_contributors=len(verified["contributor"]),
             verified_raters=len(verified["rater"]),
-            portraits_waiting=sum(p.review == "PENDING" for p in photos),
+            portraits_waiting=sum(
+                p.review == "PENDING" and p.consent_id == consent for p in photos
+            ),
             portraits_approved=len(approved),
+            portraits_superseded=sum(p.consent_id != consent for p in photos),
             subjects_with_portrait=len({p.member_id for p in approved}),
             portraits_complete=len(complete),
             subjects_complete=len({p.member_id for p in complete}),
             ratings_missing=sum(max(0, need - votes.get(p.id, 0)) for p in approved),
-            seal_broken=study.sealed_at is not None and study.seal_sha256 is None,
+            # Also true before the worker removes an expired portrait, or if an account closed.
+            seal_broken=study.sealed_at is not None
+            and study.seal_sha256 != self.seal_digest(session, study, rows),
+            evaluation=self.evaluation_state(session, study),
             earliest_expiry=min((aware(p.expires_at) for p in approved), default=None),
         )
 
@@ -1096,6 +1162,11 @@ class Studies:
                         Person.user_id != user.id,
                     )
                 )
+                if study.partition == "holdout":
+                    # Do not spend ratings on portraits that can never be sealed.
+                    from aevyra_api.studies.exports import open_account
+
+                    query = query.where(Photo.consent_id == member.consent_id, open_account())
                 slots = (
                     select(func.count())
                     .select_from(Assignment)

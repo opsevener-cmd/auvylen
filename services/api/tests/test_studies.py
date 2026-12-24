@@ -1281,6 +1281,17 @@ def holdout(credits, name, *, real=False):
     )
     login(credits, name)
     assert join_open(credits, study, "custodian").status_code == 200
+    if real:
+        # A real holdout opens only with an evaluation plan. Opaque test digests only.
+        credits.client.app.state.settings.study_holdout_real_evaluation_enabled = True
+        credits.client.app.state.settings.study_holdout_evaluation_review_reference = "test-only"
+        login_owner(credits)
+        response = act(credits, study, "open")
+        assert response.json()["detail"] == "study_evaluation_plan_required"
+        login(credits, name)
+        pins = {"plan_sha256": "a" * 64, "candidate_manifest_sha256": "b" * 64}
+        response = post(credits, f"/{study}/holdout-evaluation/plan", {**key(), **pins})
+        assert response.status_code == 200, response.text
     login_owner(credits)
     assert act(credits, study, "open").status_code == 200
     login(credits, name)
@@ -1349,6 +1360,13 @@ def test_holdout_progress_is_counts_only_and_follows_withdrawal(credits, tmp_pat
     done = view["holdout_progress"]
     assert view["photos"] == [] and view["members"] == [] and view["can_manage"] is False
     assert done.pop("earliest_expiry")
+    assert done.pop("evaluation") == {
+        "available": True,
+        "stage": "none",
+        "plan_sha256": None,
+        "candidate_manifest_sha256": None,
+        "valid_until": None,
+    }
     assert done == {
         "target_subjects": 30,
         "target_ratings": 3,
@@ -1358,6 +1376,7 @@ def test_holdout_progress_is_counts_only_and_follows_withdrawal(credits, tmp_pat
         "verified_raters": 3,
         "portraits_waiting": 0,
         "portraits_approved": 1,
+        "portraits_superseded": 0,
         "subjects_with_portrait": 1,
         "portraits_complete": 1,
         "subjects_complete": 1,

@@ -90,6 +90,8 @@ STUDY_RATING_MAX: Final = 5
 # ratings per portrait. A real holdout below either cannot be sealed.
 HOLDOUT_TARGET_SUBJECTS: Final = 30
 HOLDOUT_MIN_RATERS: Final = 5
+# The sealed evaluator refuses larger holdouts, and a seal is permanent.
+HOLDOUT_MAX_PORTRAITS: Final = 300
 
 
 class RatingSubmit(Strict):
@@ -221,6 +223,17 @@ class MemberView(Strict):
     verification_reference: str | None = None
 
 
+class HoldoutEvaluationState(Strict):
+    """Commitment stage and pins only; the aggregate report stays in the custodian's audit."""
+
+    # False when this server refuses evaluation commitments for this study.
+    available: bool
+    stage: Literal["none", "registered", "approved", "started", "completed"]
+    plan_sha256: str | None = None
+    candidate_manifest_sha256: str | None = None
+    valid_until: datetime | None = None
+
+
 class HoldoutProgress(Strict):
     """Counts only: no scores, distributions, identities or photo IDs."""
 
@@ -232,11 +245,14 @@ class HoldoutProgress(Strict):
     verified_raters: int
     portraits_waiting: int
     portraits_approved: int
+    # Collected under an earlier consent version, so never sealed or evaluated.
+    portraits_superseded: int
     subjects_with_portrait: int
     portraits_complete: int
     subjects_complete: int
     ratings_missing: int
     seal_broken: bool
+    evaluation: HoldoutEvaluationState
     earliest_expiry: datetime | None = None
 
 

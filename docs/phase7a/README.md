@@ -12,7 +12,8 @@ The rollout plan, collection target and open blockers are in [rollout.md](rollou
 the bilingual commercial consent sample is in [consent.md](consent.md); the operator
 steps are in [vps-ops-checklist.md](vps-ops-checklist.md). For an independent holdout, use
 the [holdout campaign runbook](holdout-campaign.md) and its
-[testing-only consent sample](holdout-consent.md). Passages below describe
+[testing-only consent sample](holdout-consent.md), and see the
+[rehearsal report](holdout-rehearsal-report.md). Passages below describe
 the original 1–7 research design where they say so.
 The [PR #16 peer review](peer-review.md) updates the export and rating diagnostics below.
 It adds `/research/studies` to the merged development baseline `3df2ff1` without

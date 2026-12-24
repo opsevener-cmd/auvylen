@@ -9,7 +9,7 @@ import {SignInAgain, needsSignIn} from "./study-sign-in";
 import {StudyExternalHumanUpload} from "./study-external-human-import";
 import {StudyAIUpload} from "./study-ai-import";
 import {ConsentForm} from "./study-consent-form";
-import {CustodianSteps, HoldoutProgressPanel} from "./study-holdout";
+import {CustodianSteps, HoldoutEvaluationPanel, HoldoutProgressPanel} from "./study-holdout";
 import {accountRequest, csrfToken, requestError} from "@/lib/account-api";
 import {loginHref} from "@/lib/safe-next";
 import {sendImage, type UploadProgress} from "@/lib/upload";
@@ -330,6 +330,7 @@ export function StudyWorkspace() {
           <ConsentForm key={study.id} study={study} run={run} />
         </section>}
         <HoldoutProgressPanel study={study} />
+        <HoldoutEvaluationPanel key={`evaluation:${study.id}`} study={study} run={run} />
         {stale && <p className="mt-5 font-semibold" role="status">{t("The consent changed. Read the new version below and accept it again to continue. You can also withdraw.")}</p>}
         {study.consent && <details key={`${study.id}:${study.consent.id}`} className="study-panel" open={study.memberships.length === 0 || !!stale}><summary>{t("Read the exact consent version")}: {study.consent.version}</summary><p className="mt-3 whitespace-pre-wrap">{locale === "zh-CN" ? study.consent.text_zh : study.consent.text_en}</p><p className="mt-4 text-sm">{locale === "zh-CN" ? study.consent.contact_zh : study.consent.contact_en}</p><p className="mt-3 text-xs font-mono break-all">SHA-256 {study.consent.sha256}</p>
           <p className="mt-4 text-sm">{t("Your account stays in one research partition, including after withdrawal. Minimal consent, audit and partition records remain; images and ratings are removed on withdrawal. Previously downloaded copies cannot be recalled.")}</p>

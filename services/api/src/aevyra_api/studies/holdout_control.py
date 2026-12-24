@@ -4,6 +4,11 @@ from datetime import timedelta
 from uuid import UUID
 
 from aevyra_contracts.holdout import HoldoutApproval, HoldoutPlanPin
+from aevyra_contracts.studies import (
+    HOLDOUT_MAX_PORTRAITS,
+    HOLDOUT_MIN_RATERS,
+    HOLDOUT_TARGET_SUBJECTS,
+)
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -21,8 +26,9 @@ APPROVED = "study.holdout_evaluation_approved"
 STARTED = "study.holdout_evaluation_started"
 COMPLETED = "study.holdout_evaluation_completed"
 FIXTURE_MIN_SUBJECTS = 5
-REAL_MIN_SUBJECTS = 30
-MAX_PHOTOS = 300
+# Shared with collection, so that a holdout which can be sealed can also be evaluated.
+REAL_MIN_SUBJECTS = HOLDOUT_TARGET_SUBJECTS
+MAX_PHOTOS = HOLDOUT_MAX_PORTRAITS
 
 
 def records(session: Session, study: Study, action: str) -> StudyAudit | None:
@@ -57,12 +63,9 @@ def gate(settings: Settings, study: Study) -> None:
 
 
 def min_raters(settings: Settings, study: Study) -> int:
-    # Matches the fixture seal and PR #49's real holdout collection floor.
-    return (
-        settings.study_export_min_raters
-        if study.fixture_only
-        else max(5, settings.study_export_min_raters)
-    )
+    # The same floor that collection progress and sealing use.
+    minimum = settings.study_export_min_raters
+    return minimum if study.fixture_only else max(minimum, HOLDOUT_MIN_RATERS)
 
 
 def custody(data: Studies, session: Session, study: Study) -> User:
