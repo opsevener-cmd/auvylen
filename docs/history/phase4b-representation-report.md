@@ -31,7 +31,7 @@ Runtime: ONNX Runtime 1.31.0 **MIT**, NumPy 2.5.4 **BSD-3-Clause**, Pillow 12.3.
 **BSD-3-Clause**, ONNX 1.22.0 **Apache-2.0**. Installed distributions retain their
 additional bundled-library notices. Exact evidence, pinned links, configuration,
 preprocessing, hashes and operator instructions are in
-[pretrained-representation.md](pretrained-representation.md).
+[pretrained-representation.md](../pretrained-representation.md).
 
 The ImageNet classifier is removed; the model returns 1,024 penultimate activations.
 Two independent exports produced identical bytes. Comparison with upstream timm
@@ -110,7 +110,7 @@ counts all owner images, including prediction inputs; reserve slots for new uplo
 Concurrent users, full-size images, DB storage/backups and cleanup at higher limits need
 additional testing before any quota change. All current quotas remain in force.
 
-Raw aggregate measurements are in [evaluation](evaluation/); they contain no photographs,
+Raw aggregate measurements are in [evaluation](../evaluation/); they contain no photographs,
 user identifiers, individual annotations or model coefficients.
 
 ## Verification
@@ -154,7 +154,7 @@ credentials and the pre-existing backup remain excluded from Git.
 
 ## Real evaluation and remaining work
 
-[The adult-face evaluation workflow](evaluation/adult-face-workflow.md) and its deliberately
+[The adult-face evaluation workflow](../evaluation/adult-face-workflow.md) and its deliberately
 unapproved example plan establish licensing/access review, verified adult ages, complete
 subject IDs, explicit temporary-cloud authorization, a deletion deadline and approved
 backup/retention arrangements before importing photographs. The executable plan validator

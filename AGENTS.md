@@ -6,8 +6,9 @@ docs/brand-rename.md. Do not "clean up" these identifiers with a global replacem
 
 Auvylen is intended to become a paid production application. Financial correctness,
 privacy, authorization and model provenance eventually take priority over development
-convenience. Preserve completed **Phase 4A**. Current scope is **Phase 4B: Custom AI
-Preference Learning**, authorized by [the master instruction](docs/phase4b-master-instruction.md).
+convenience. Preserve completed **Phase 4A**. For what
+exists today, start with [README.md](README.md). The original research scope is **Phase 4B: Custom AI
+Preference Learning**, authorized by [the master instruction](docs/history/phase4b-master-instruction.md).
 In a local Windows session, perform recovery and cloud preparation only. Implement and
 test resource-intensive Phase 4B work in an available remote development environment.
 Follow [the cloud development handoff](docs/cloud-development.md); never silently fall
@@ -29,7 +30,9 @@ back to Windows/WSL or local Docker. No cloud environment or paid server is assu
 - Never commit downloaded research code, real model weights, private images or datasets.
   Phase 4B may install reviewed dependencies/weights remotely after verifying both code
   and weight licenses; do not download these to the user's Windows computer.
-- Production website and workers run on a future Linux cloud host, never depend on the user's Windows computer. No VPS exists yet; do not claim remote deployment.
+- Production runs on the owner's Linux VPS (`/opt/auvylen-b`, Compose project `auvylen-b`), never on the user's
+  Windows computer. Merging does not deploy. Never change production without the owner's approval, and
+  never claim a deployment you have not verified.
 - Keep custom-model contracts independent from removable third-party providers. Missing adapters/weights must report unavailable; never fabricate real predictions.
 - The mock engine must remain explicitly synthetic and disabled in production.
   Phase 4B now includes the reviewed first-party visual rating baseline; see

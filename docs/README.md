@@ -1,89 +1,74 @@
-# Auvylen documentation index
+# Auvylen documentation
 
-Start with the [repository README](../README.md) and the engineering rules in
-[AGENTS.md](../AGENTS.md). Documents are grouped below by purpose. **Current reference**
-documents describe how the system works today. **Historical records** are kept unchanged
-as evidence of what was decided, measured or verified at the time; read their dates and
-prefer a current reference when they disagree.
+Start with the [README](../README.md) for what exists today, and [AGENTS.md](../AGENTS.md) for the rules every change
+must follow. **Current guides** describe how things work now. Old reports are in [history/](history/). If the two
+disagree, trust the current guide.
 
-## Current reference
+## Current guides
 
-**System and boundaries**
-- [Engineering rules (AGENTS.md)](../AGENTS.md#boundaries), including the two product rules
-  every change must follow:
-  - restricted datasets (SCUT-FBP5500, MEBeauty, the Chicago Face Database, or any data that
-    is non-commercial, unconsented or may include minors) never enter a production or
-    user-facing path;
-  - the photo check gives photo-technique and constructive appearance feedback: no
-    "flaws", no surgery, medical or diet advice, no race, ethnicity, weight or age comments;
-    a four-band AI impression hidden by default; own face and 18+ only; roasts only about
-    the photo, never the body or a named person; Gemini Standard paid tier only.
-- [Architecture](architecture.md): service boundaries (Phase 4A baseline, still in force)
-- [Production and research security boundary](production-security.md)
-- [Brand rename compatibility](brand-rename.md): identifiers that must not be renamed
+**Live server**
+- [Update, back up, restore and roll back the VPS](vps-restore.md) · [Memory limits](memory-budget.md)
+- [Auvylen V1: check, switch on, roll back](v1-rollout.md)
+- [Security boundary](production-security.md) · [Set up a new server](deployment.md) ·
+  [Alternative cloud backups](cloud-backups.md)
 
-**Accounts, Credits and commerce**
-- [Accounts](accounts.md) · [Account deletion](account-erasure.md) · [Owner account and administration](owner-account.md)
-- [Credit ledger](credits.md) · [Redemption codes](redemption-codes.md)
-- [Payments](payments.md) · [Order lifecycle](order-lifecycle.md)
+**Photo check**
+- [The two entrances, how V1 works, adding V2, monitoring](photo-models.md)
+- [Gemini photo check: feedback, free checks, Credits, settings, V1 score](photo-check.md)
 
-**Personal preference research**
-- [Personal rating models](custom-preference-models.md)
-- [Pretrained representation and licences](pretrained-representation.md) ([licence files](licenses/))
-- [Research wizard UX](research-wizard-ux.md) and its [release checklist](release/research-wizard-release.md)
+**Accounts and money**
+- [Accounts](accounts.md) · [Account deletion](account-erasure.md) · [Owner administration](owner-account.md)
+- [Credits](credits.md) · [Redemption codes](redemption-codes.md) · [Stripe, test mode only](stripe-checkout.md)
+- [Payments](payments.md) and [order lifecycle](order-lifecycle.md) of the development-only mock orders
 
-**Photo check** (in production, off until enabled with a paid-tier Gemini key)
-- [Photo check](photo-check.md): technique and appearance feedback, AI impression, roast,
-  free checks and Credits, settings, consistency check and deployment on the VPS
-- [Free photo-quality hook design](free-hook-design.md) (approved 2026-11-24; its
-  technique-only scope was replaced by the owner decision of 2026-11-25)
+**Studies (Phase 7A)**
+- [Overview](phase7a/README.md) · [Before real collection](phase7a/rollout.md) ·
+  [Server checklist](phase7a/vps-ops-checklist.md) · [Consent sample](phase7a/consent.md)
+- V2 holdout: [runbook](phase7a/holdout-campaign.md) · [consent sample](phase7a/holdout-consent.md) ·
+  [sealed evaluation](phase7a/sealed-holdout-evaluation.md) · [rehearsal report](phase7a/holdout-rehearsal-report.md)
+- Imports: [portraits](phase7a/external-portrait-import.md) · [human ratings](phase7a/external-human-rating-import.md) ·
+  [AI scores](phase7a/ai-score-upload.md) · [reusing an older study](phase7a/legacy-study-reuse.md)
+- [Photo-random experiment](phase7a/photo-random-experiment.md)
 
-**Population aesthetic models** (all consumer scoring disabled)
-- [Phase 6 rating-distribution model](aesthetic-scoring.md)
-  - [Release gate and dataset rights rules](aesthetic-scoring.md#release-gate-minimum-engineering-checks-not-scientific-approval):
-    commercial use, subject consent and documented adult age required; restricted datasets
-    refused by name (`rights_failures`)
-- [Native 1–7 model overview](native-aesthetic/README.md)
-  - [Scoring milestone, model research and release roadmap](native-aesthetic/scoring-milestone/README.md) (latest)
-  - [Independent evaluation plan and Owner preview](native-aesthetic/independent-cohort/README.md)
-  - [London pilot](native-aesthetic/london-pilot/README.md) and its [protocol](native-aesthetic/london-pilot/protocol.md)
-  - Aggregate development results: [model-research/](native-aesthetic/model-research/),
-    [dev-selection-study/](native-aesthetic/dev-selection-study/)
-- [ComboLoss feasibility assessment](comboloss-assessment.md) (provider remains unavailable)
+**Models and research**
+- [1–10 scoring model](aesthetic-scoring.md) and its
+  [release gate and data rights rules](aesthetic-scoring.md#release-gate-minimum-engineering-checks-not-scientific-approval)
+- [Native 1–7 research](native-aesthetic/README.md) and its [release roadmap](native-aesthetic/scoring-milestone/README.md) ·
+  [Independent evaluation plan](native-aesthetic/independent-cohort/README.md) ·
+  [London pilot](native-aesthetic/london-pilot/README.md)
+- [Personal preference models](custom-preference-models.md) · [Research wizard](research-wizard-ux.md) and its
+  [release checklist](release/research-wizard-release.md)
+- [Image feature extractors and licences](pretrained-representation.md) ([licence files](licenses/)) ·
+  [ComboLoss assessment](comboloss-assessment.md), not in use
+- [Face evaluation workflow](evaluation/adult-face-workflow.md)
 
-**Consented studies (Phase 7A)** (collection workflow, not a scoring model or release)
-- [Phase 7A consented portrait and independent rating studies](phase7a/README.md)
-- [Phase 7A rollout: 1–5 collection target, consent and VPS checklist](phase7a/rollout.md)
+**Development**
+- [Run and test the code](development.md) · [Architecture](architecture.md) · [Names that must not change](brand-rename.md)
+- [Codespaces preview](codespaces-private-preview.md) · [Codespaces login](codespaces-login-origin.md) ·
+  [Original cloud handoff](cloud-development.md)
 
-**Operations**
-- [Deployment](deployment.md) · [Cloud backups and restoration](cloud-backups.md)
-- [VPS restore, Owner recovery, updates and encrypted backups](vps-restore.md)
-- [Production memory budget](memory-budget.md): per-service limits and before/after measurements
-- [Cloud-first development](cloud-development.md)
-- [Private Codespaces preview](codespaces-private-preview.md) ·
-  [Codespaces login Origin compatibility](codespaces-login-origin.md)
-- [Face evaluation workflow](evaluation/adult-face-workflow.md) and its
-  [example plan](evaluation/adult-face-plan.example.json)
+## Historical records
 
-## Historical records (kept unchanged as evidence)
+Kept as evidence. Only their location and links have changed.
 
 | Date | Record |
 | --- | --- |
-| 2026-10-06 → 10-17 | [Verification history](verification.md) (Phase 0–3 test evidence) |
-| 2026-10-12 | [Phase 3 report](phase3-report.md) |
-| 2026-10-11/12 | [Phase 4A plan](phase4a.md) · [Phase 4A completion report](phase4a-report.md) |
-| 2026-10-12 | [Recovery and cloud transition](recovery-cloud-transition.md) |
-| 2026-10-12 | [Phase 4B master instruction](phase4b-master-instruction.md) (authorizing brief, referenced by AGENTS.md) |
-| 2026-10-12 | [Phase 4B core training report](phase4b-training-report.md) |
-| 2026-10-14 | [Phase 4B pretrained representation report](phase4b-representation-report.md) |
-| 2026-10-14 | [Codespaces preview verification](codespaces-preview-report.md) |
-| 2026-10-17 | [Phase 4B progress](phase4b-progress.md) · [Owner verification](owner-verification.md) |
-| 2026-10-19 | [Phase 5 report](phase5-report.md) ([measurements and screenshots](phase5/)) |
-| 2026-10-26/27 | [Phase 6 report](phase6-report.md) · [Phase 6 independent review](phase6-codex-review.md) ([benchmarks](phase6/)) |
-| 2026-10-27 | Visual refresh: [overview](visual-refresh/README.md) · [premium refinement](visual-refresh/premium-refinement.md) · [final review](visual-refresh/premium-review/README.md) |
+| 2026-10-06 → 10-17 | [Verification history](history/verification.md) (Phase 0–3 test evidence) |
+| 2026-10-12 | [Phase 3 report](history/phase3-report.md) |
+| 2026-10-11/12 | [Phase 4A plan](history/phase4a.md) · [Phase 4A completion report](history/phase4a-report.md) |
+| 2026-10-12 | [Recovery and cloud transition](history/recovery-cloud-transition.md) |
+| 2026-10-12 | [Phase 4B master instruction](history/phase4b-master-instruction.md) (authorizing brief, referenced by AGENTS.md) |
+| 2026-10-12 | [Phase 4B core training report](history/phase4b-training-report.md) |
+| 2026-10-14 | [Phase 4B pretrained representation report](history/phase4b-representation-report.md) |
+| 2026-10-14 | [Codespaces preview verification](history/codespaces-preview-report.md) |
+| 2026-10-17 | [Phase 4B progress](history/phase4b-progress.md) · [Owner verification](history/owner-verification.md) |
+| 2026-10-19 | [Phase 5 report](history/phase5-report.md) ([measurements and screenshots](history/phase5/)) |
+| 2026-10-26/27 | [Phase 6 report](history/phase6-report.md) · [Phase 6 independent review](history/phase6-codex-review.md) ([benchmarks](history/phase6/)) |
+| 2026-10-27 | Visual refresh: [overview](history/visual-refresh/README.md) · [premium refinement](history/visual-refresh/premium-refinement.md) · [final review](history/visual-refresh/premium-review/README.md) |
 | 2026-11-01 | [Native model improvement audit](native-aesthetic/improvement-audit-2026-11-01.md) · [PR #13 independent review](native-aesthetic/pr13-independent-review.md) |
-| 2026-11-07 | [Phase 7A original verification](phase7a/verification.md) · [Phase 7A peer review (PR #16)](phase7a/peer-review.md) · [Scoring milestone and Phase 7A integration review](scoring-milestone-peer-review.md) |
-| 2026-11-11 | [Repository audit and clean-up](maintenance/2026-11-11-repository-audit.md) |
+| 2026-11-07 | [Phase 7A original verification](phase7a/verification.md) · [Phase 7A peer review (PR #16)](phase7a/peer-review.md) · [Scoring milestone and Phase 7A integration review](history/scoring-milestone-peer-review.md) |
+| 2026-11-24 | [Free photo-quality hook design](history/free-hook-design.md), replaced by the photo check guides |
+| 2026-11-11 | [Repository audit and clean-up](history/2026-11-11-repository-audit.md) |
 
 Earlier evaluation outputs on generated data live in [evaluation/](evaluation/). They are
 synthetic benchmarks, never human-rating evidence.
@@ -94,4 +79,4 @@ synthetic benchmarks, never human-rating evidence.
   show generated fixtures, never real participants or real predictions.
 - Never commit private photographs, ratings, model weights, exports or credentials. The
   repository is public.
-- New phase reports belong in this index, under the matching section, with their date.
+- A new guide goes under the matching section above. A dated report goes in `history/`.

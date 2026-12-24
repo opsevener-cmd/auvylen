@@ -15,7 +15,7 @@ override disables legacy mock checkout in staging too. Training and optional mod
 remain unavailable rather than substituting fake scores.
 
 Migration startup requires explicit APPLY_MIGRATIONS review and successful upgrade/drift
-check. Back up before upgrades and stop existing applications first. See [Phase 4A](phase4a.md)
+check. Back up before upgrades and stop existing applications first. See [Phase 4A](history/phase4a.md)
 and [backup/restore](cloud-backups.md). No public deployment or Windows host requirement exists.
 Redis AOF preserves rate limits; PostgreSQL remains authoritative for jobs and Credits.
 Client IP forwarding is not trusted: cloud limits use aggregate proxy ceilings plus

@@ -184,7 +184,7 @@ in the actual Codespaces configuration.
 
 GitHub's actual Codespace allocation, account quota and private-port login cannot be
 verified without you creating a Codespace. No live Codespaces URL is claimed yet. See
-[the verification report](codespaces-preview-report.md) for actual test results.
+[the verification report](history/codespaces-preview-report.md) for actual test results.
 
 Official references: [creation](https://docs.github.com/en/codespaces/developing-in-a-codespace/creating-a-codespace-for-a-repository),
 [port forwarding](https://docs.github.com/en/codespaces/developing-in-a-codespace/forwarding-ports-in-your-codespace),

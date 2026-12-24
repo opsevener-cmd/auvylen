@@ -156,7 +156,7 @@ retention/deletion behavior, workers and model versions are preserved.
 Do not merge or deploy automatically. After reviewing the PR and all five CI jobs,
 the user can update the **existing private Codespace**:
 
-1. Follow the [established encrypted backup procedure](codespaces-private-preview.md#encrypted-backup).
+1. Follow the [established encrypted backup procedure](../codespaces-private-preview.md#encrypted-backup).
    Verify the encrypted backup and retain a copy outside the Codespace before rollout.
 2. Ensure the working tree is clean; inspect the reviewed merge on
    `codex/phase4b-custom-preferences`. Do not overwrite local work.

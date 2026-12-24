@@ -222,4 +222,4 @@ requires separate explicit approval. Do not blindly run an older checkout agains
 Owner security semantics or delete volumes to recover. Normal start/stop/resume preserves
 identity and data. Take another encrypted backup after successful provisioning.
 
-See [verification evidence and limitations](owner-verification.md).
+See [verification evidence and limitations](history/owner-verification.md).

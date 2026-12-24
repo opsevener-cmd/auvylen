@@ -49,8 +49,8 @@ spending, new portrait ingestion or live-data mutation was performed.
 | P2 | Research scripts trusted a `development.csv` filename; undefined new experiment rank summaries were not handled. | Precomputed runners validate the immutable subject registry before numeric labels/images/embeddings are consumed. Undefined rank stays null, not zero. |
 | P2 | The release roadmap proposed calibrating and checking uncertainty on the same external holdout, and overstated encoder/data conclusions. | Separate development calibration, freeze before external testing; qualify encoder/rater-budget conclusions and approximate aggregate parity. No candidate promoted. |
 
-Detailed scope and mathematics: [native review qualifications](native-aesthetic/scoring-milestone/README.md)
-and [Phase 7A co-design review](phase7a/peer-review.md).
+Detailed scope and mathematics: [native review qualifications](../native-aesthetic/scoring-milestone/README.md)
+and [Phase 7A co-design review](../phase7a/peer-review.md).
 
 ## Research challenge and limits
 

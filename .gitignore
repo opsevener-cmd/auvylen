@@ -82,9 +82,9 @@ release.json
 !/apps/web/public/images/auvylen-synthetic-adults.webp
 
 # Reviewed browser evidence: public home and generated/mock research fixtures only.
-!/docs/phase5/home-en-desktop.webp
-!/docs/phase5/home-zh-mobile.webp
-!/docs/phase5/research-zh-mobile.webp
+!/docs/history/phase5/home-en-desktop.webp
+!/docs/history/phase5/home-zh-mobile.webp
+!/docs/history/phase5/research-zh-mobile.webp
 
 # Original generated editorial UI artwork, reviewed for public decorative use.
 !/apps/web/public/images/editorial/hero-960.webp
@@ -98,32 +98,32 @@ release.json
 !/apps/web/public/images/editorial/hero-mobile-1056.webp
 
 # Reviewed browser screenshots: generated public artwork and fixture-only status.
-!/docs/visual-refresh/home-desktop.webp
-!/docs/visual-refresh/home-mobile.webp
-!/docs/visual-refresh/guide-desktop.webp
-!/docs/visual-refresh/guide-mobile.webp
-!/docs/visual-refresh/analysis-desktop.webp
-!/docs/visual-refresh/analysis-mobile.webp
-!/docs/visual-refresh/hero-desktop.webp
+!/docs/history/visual-refresh/home-desktop.webp
+!/docs/history/visual-refresh/home-mobile.webp
+!/docs/history/visual-refresh/guide-desktop.webp
+!/docs/history/visual-refresh/guide-mobile.webp
+!/docs/history/visual-refresh/analysis-desktop.webp
+!/docs/history/visual-refresh/analysis-mobile.webp
+!/docs/history/visual-refresh/hero-desktop.webp
 
 # Premium UI refinement before/after evidence: public pages, generated artwork and synthetic fixtures only.
-!/docs/visual-refresh/premium/after-account-desktop-en.webp
-!/docs/visual-refresh/premium/after-analysis-desktop-en.webp
-!/docs/visual-refresh/premium/after-analysis-mobile-zh.webp
-!/docs/visual-refresh/premium/after-hero-desktop-en.webp
-!/docs/visual-refresh/premium/after-hero-mobile-zh.webp
-!/docs/visual-refresh/premium/after-hero-tablet-zh.webp
-!/docs/visual-refresh/premium/after-home-desktop-en.webp
-!/docs/visual-refresh/premium/after-home-mobile-zh.webp
-!/docs/visual-refresh/premium/after-research-desktop-en.webp
-!/docs/visual-refresh/premium/after-result-desktop-en.webp
-!/docs/visual-refresh/premium/after-result-mobile-zh.webp
-!/docs/visual-refresh/premium/before-account-desktop-en.webp
-!/docs/visual-refresh/premium/before-analysis-desktop-en.webp
-!/docs/visual-refresh/premium/before-analysis-mobile-zh.webp
-!/docs/visual-refresh/premium/before-home-desktop-en.webp
-!/docs/visual-refresh/premium/before-home-mobile-zh.webp
-!/docs/visual-refresh/premium/before-research-desktop-en.webp
+!/docs/history/visual-refresh/premium/after-account-desktop-en.webp
+!/docs/history/visual-refresh/premium/after-analysis-desktop-en.webp
+!/docs/history/visual-refresh/premium/after-analysis-mobile-zh.webp
+!/docs/history/visual-refresh/premium/after-hero-desktop-en.webp
+!/docs/history/visual-refresh/premium/after-hero-mobile-zh.webp
+!/docs/history/visual-refresh/premium/after-hero-tablet-zh.webp
+!/docs/history/visual-refresh/premium/after-home-desktop-en.webp
+!/docs/history/visual-refresh/premium/after-home-mobile-zh.webp
+!/docs/history/visual-refresh/premium/after-research-desktop-en.webp
+!/docs/history/visual-refresh/premium/after-result-desktop-en.webp
+!/docs/history/visual-refresh/premium/after-result-mobile-zh.webp
+!/docs/history/visual-refresh/premium/before-account-desktop-en.webp
+!/docs/history/visual-refresh/premium/before-analysis-desktop-en.webp
+!/docs/history/visual-refresh/premium/before-analysis-mobile-zh.webp
+!/docs/history/visual-refresh/premium/before-home-desktop-en.webp
+!/docs/history/visual-refresh/premium/before-home-mobile-zh.webp
+!/docs/history/visual-refresh/premium/before-research-desktop-en.webp
 
 # Reviewed premium refinement: generated public art only.
 !/apps/web/public/images/editorial/study-still-life-480.avif
@@ -139,20 +139,20 @@ release.json
 !/apps/web/public/images/editorial/analysis-pair-mobile-960.avif
 !/apps/web/public/images/editorial/analysis-pair-mobile-960.webp
 
-!/docs/visual-refresh/premium-review/final-home-desktop-en.webp
-!/docs/visual-refresh/premium-review/final-home-mobile-zh.webp
-!/docs/visual-refresh/premium-review/final-home-tablet-en.webp
-!/docs/visual-refresh/premium-review/final-hero-desktop-en.webp
-!/docs/visual-refresh/premium-review/final-analysis-desktop-en.webp
-!/docs/visual-refresh/premium-review/final-analysis-mobile-zh.webp
-!/docs/visual-refresh/premium-review/final-account-desktop-en.webp
-!/docs/visual-refresh/premium-review/final-research-desktop-en.webp
-!/docs/visual-refresh/premium-review/final-result-desktop-en.webp
-!/docs/visual-refresh/premium-review/final-result-mobile-zh.webp
-!/docs/visual-refresh/premium-review/comparison-group-desktop.webp
-!/docs/visual-refresh/premium-review/comparison-single-desktop.webp
-!/docs/visual-refresh/premium-review/comparison-group-mobile.webp
-!/docs/visual-refresh/premium-review/comparison-single-mobile.webp
+!/docs/history/visual-refresh/premium-review/final-home-desktop-en.webp
+!/docs/history/visual-refresh/premium-review/final-home-mobile-zh.webp
+!/docs/history/visual-refresh/premium-review/final-home-tablet-en.webp
+!/docs/history/visual-refresh/premium-review/final-hero-desktop-en.webp
+!/docs/history/visual-refresh/premium-review/final-analysis-desktop-en.webp
+!/docs/history/visual-refresh/premium-review/final-analysis-mobile-zh.webp
+!/docs/history/visual-refresh/premium-review/final-account-desktop-en.webp
+!/docs/history/visual-refresh/premium-review/final-research-desktop-en.webp
+!/docs/history/visual-refresh/premium-review/final-result-desktop-en.webp
+!/docs/history/visual-refresh/premium-review/final-result-mobile-zh.webp
+!/docs/history/visual-refresh/premium-review/comparison-group-desktop.webp
+!/docs/history/visual-refresh/premium-review/comparison-single-desktop.webp
+!/docs/history/visual-refresh/premium-review/comparison-group-mobile.webp
+!/docs/history/visual-refresh/premium-review/comparison-single-mobile.webp
 
 # Research wizard UX evidence: generated colour fixtures and synthetic accounts only.
 !/docs/research-wizard/1-project-1440-en.webp

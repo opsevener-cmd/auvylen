@@ -1,6 +1,6 @@
 """CPU cost of the Phase 6 aesthetic head on generated data (no photographs, no quality claim).
 
-Usage: uv run python scripts/benchmark-aesthetic.py [--output docs/phase6/cpu-benchmark.json]
+Usage: uv run python scripts/benchmark-aesthetic.py [--output docs/history/phase6/cpu-benchmark.json]
 MobileNet extraction cost is measured by scripts/benchmark-preference-extractors.py with
 reviewed weights installed; this script covers the head and the built-in handcrafted extractor.
 """

@@ -214,7 +214,7 @@ setup syntax and refusal on Windows, and commit contents. No application depende
 installation, backend/frontend regression suite, Docker build, training or public
 deployment ran in this recovery session. The historical test counts above have not
 been refreshed. Full checks are prepared for the remote environment in
-[cloud-development.md](cloud-development.md). See
+[cloud-development.md](../cloud-development.md). See
 [recovery-cloud-transition.md](recovery-cloud-transition.md) for measured resource
 usage, file changes, preserved data and the exact cloud-access blocker.
 
@@ -242,7 +242,7 @@ tests, 30 frontend tests, four development browser flows and three HTTPS cloud f
 Actual checkpoint-based predictions survive API/worker/web container recreation unchanged;
 retraining preserves both versions. Registry research/commercial permissions are separate.
 Ruff, formatting, mypy, ESLint, TypeScript, host/container builds and migration checks pass.
-See [training report](phase4b-training-report.md) and [model workflow](custom-preference-models.md)
+See [training report](phase4b-training-report.md) and [model workflow](../custom-preference-models.md)
 for actual behavior, license evidence, accuracy limitations and remaining work.
 
 
@@ -267,7 +267,7 @@ Dev Containers configuration validation, exact-Origin/CSRF/Secure-cookie checks,
 explicit grants, upload/rating/training/retraining/prediction, restart preservation and
 encrypted backup/database restoration were exercised on managed remote Linux.
 No external Codespace or public preview was created; the owner follows the
-[GitHub opening steps](codespaces-private-preview.md) using included quota.
+[GitHub opening steps](../codespaces-private-preview.md) using included quota.
 
 ## Owner administration, 2026-10-17
 
@@ -277,5 +277,5 @@ frontend **35 passed**; two isolated private-HTTPS Owner workflow/encrypted-rest
 **2 passed** (46.7s). Ruff check/format, mypy (66 sources), ESLint, TypeScript, production
 Next build and Alembic upgrade/check passed. A cloud restart interrupted an earlier run;
 that run is not counted. See [complete evidence and limits](owner-verification.md) and
-[Owner initialization / approved existing-Codespace deployment](owner-account.md).
+[Owner initialization / approved existing-Codespace deployment](../owner-account.md).
 No merge or live Codespace update was performed. No public port or paid resource was created.
