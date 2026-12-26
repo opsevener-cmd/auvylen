@@ -43,7 +43,9 @@ def test_nested_comparison_uses_original_scale_and_is_order_stable():
     run = evaluate(features, signal, baseline, groups, hashes, check_live=lambda: None)
     scores = run["outer_cv"]
     tails = run["human_quartile_tails"]
-    for band in tails.values():
+    assert tails["middle"]["photos"] == 28
+    assert run["fixed_blend_gains"] == {}
+    for band in (tails["low"], tails["high"]):
         assert band["photos"] == 16 and band["subjects"] == 8
         assert set(band["models"]) == {
             "v1",
@@ -140,3 +142,28 @@ def test_score_tails_clip_each_repeat_and_suppress_small_or_overlapping_bands():
     assert score_tails(np.ones_like(target), groups, predictions) is None
     groups[-1] = groups[-2]
     assert score_tails(target, groups, predictions) is None
+
+
+def test_fixed_blend_gains_are_centered_on_each_training_fold():
+    labels = np.linspace(1, 5, 60)
+    target = 1 + 1.5 * (labels - 1)
+    hashes = [hashlib.sha256(str(i).encode()).hexdigest() for i in range(60)]
+    # Constant features predict the training mean. The affine control is exact,
+    # so the unscaled fixed blend halves the training-mean baseline error.
+    result = evaluate(
+        {"clip-b32-q8-ridge-all197-v1": np.ones((60, 2)), "other": labels[:, None]},
+        labels,
+        target,
+        [str(i) for i in range(60)],
+        hashes,
+        check_live=lambda: None,
+    )
+    gains = {"fixed_blend": 1.0, "fixed_blend_125": 1.25, "fixed_blend_150": 1.5}
+    assert result["fixed_blend_gains"] == gains
+    for name, gain in gains.items():
+        for row in [*result["outer_repeat_metrics"], result["outer_cv"]]:
+            assert row[name]["mae"] == pytest.approx((1 - gain / 2) * row["mean_baseline"]["mae"])
+        for band in result["human_quartile_tails"].values():
+            assert name in band["models"]
+    assert result["outer_cv"]["v11_blend"]["mae"] < result["outer_cv"]["fixed_blend"]["mae"]
+    assert result["checkpoint_written"] is False

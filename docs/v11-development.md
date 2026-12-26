@@ -59,6 +59,23 @@ groups since a uniform increase can worsen low scores. These descriptive
 development results reflect panel noise too. They do not tune models, certify
 a frozen candidate or establish independent performance.
 
+### Fixed recipe sensitivity (development only)
+
+When pinned CLIP is present, refit the preview recipe within every outer
+training fold (CLIP RBF gamma 1, penalty 0.1, equal blend with affine V1).
+Keep the nested search and its results separate. The additional controls
+`fixed_blend`, `fixed_blend_125` and `fixed_blend_150` multiply deviations
+from that fold's training human mean by 1, 1.25 and 1.5 respectively before
+clipping once to 1–7. See `fixed_blend_gains` for the active controls.
+No validation subjects supply the center. The recipe and gains were proposed
+after looking at development results, so this is exploratory.
+
+Compare overall MAE and ranking with both tail errors and the intervening
+`middle` group, omitted when fewer than five distinct subjects contribute.
+Keep the original two-tail suppression rule. Wider scores alone do not
+establish better ordering. No gain is automatically selected or applied to
+a checkpoint, preview, independent evaluation or consumer response.
+
 ## Run in the authorized private research environment
 
 Use the existing [Test1 authorization procedure](phase7a/legacy-study-reuse.md) with the exact review scope for V1 evaluation and V1.1 development. If comparing DINOv2, provide its own pinned review covering the same portrait, rater and vote roster. Both reviews must be current. Keep references, images, individual votes and weights in the authorized environment. The runner checks live eligibility before reads, between extraction batches, at each outer fold and before it returns aggregate results. It verifies the V1 head and graph pins without enabling serving.

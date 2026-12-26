@@ -15,6 +15,8 @@ from aevyra_inference.native_photo_experiment import SEED, photo_split
 from aevyra_inference.native_selection import grouped_folds
 
 PROTOCOL = "v11-ranking-nested-calibration-v2"
+FIXED_ENCODER = "clip-b32-q8-ridge-all197-v1"
+FIXED_GAINS = {"fixed_blend": 1.0, "fixed_blend_125": 1.25, "fixed_blend_150": 1.5}
 CALIBRATORS = ("v1_offset", "v1_affine", "v1_spread")
 PENALTIES = (0.01, 0.1, 1.0, 10.0)
 KERNELS = (0.0, 0.25, 1.0)  # Linear, then RBF at two fixed bandwidths.
@@ -146,9 +148,15 @@ def score_tails(
     if lower >= upper:
         return None
     report: dict[str, Any] = {}
-    for name, mask in (("low", target <= lower), ("high", target >= upper)):
+    for name, mask in (
+        ("low", target <= lower),
+        ("high", target >= upper),
+        ("middle", (target > lower) & (target < upper)),
+    ):
         subjects = len({groups[i] for i in np.flatnonzero(mask)})
         if subjects < 5:
+            if name == "middle":
+                continue
             return None
         actual = target[mask]
         models = {}
@@ -213,6 +221,7 @@ def evaluate(
         mean_baseline = np.full(n, np.nan)
         median_baseline = np.full(n, np.nan)
         calibrated = {name: np.full(n, np.nan) for name in CALIBRATORS}
+        fixed = np.full(n, np.nan) if FIXED_ENCODER in x else None
         for fold, (train, held) in enumerate(folds[repeat * FOLDS : (repeat + 1) * FOLDS]):
             check_live()
             splits.append([digests[order[i]] for i in held])
@@ -228,6 +237,11 @@ def evaluate(
             median_baseline[held] = np.median(target[train])
             for name, predictions in calibrate_v1(v1[train], target[train], v1[held]).items():
                 calibrated[name][held] = predictions
+            if fixed is not None:
+                # Freeze the preview recipe independently of inner-fold selection.
+                fixed[held] = forecast(
+                    train_x[FIXED_ENCODER], target[train], x[FIXED_ENCODER][held], 1.0, (0.1,)
+                )[:, 0]
             outputs[held] = forecast(
                 train_x[recipe.encoder],
                 target[train],
@@ -235,6 +249,11 @@ def evaluate(
                 recipe.gamma,
                 (recipe.alpha,),
             )[:, 0]
+        if fixed is not None:
+            raw = 0.5 * calibrated["v1_affine"] + 0.5 * fixed
+            # Each row's baseline comes from its own training partition.
+            for name, gain in FIXED_GAINS.items():
+                calibrated[name] = mean_baseline + gain * (raw - mean_baseline)
         if not all(np.isfinite(values).all() for values in (outputs, *calibrated.values())):
             raise ValueError("Incomplete held-fold predictions")
         # Fixed equal-weight blend, specified before seeing held labels. No
@@ -262,7 +281,7 @@ def evaluate(
     recipe = tune(x, target, groups, SEED + 2000)
     check_live()
     summary = {}
-    for name in ("v1", "v11", *CALIBRATORS, "v11_blend"):
+    for name in held_scores:
         rows = [repeat[name] for repeat in results]
         summary[name] = {
             metric: float(np.mean([row[metric] for row in rows]))
@@ -296,6 +315,7 @@ def evaluate(
         "split_sha256": hashlib.sha256(json.dumps(splits).encode()).hexdigest(),
         "v1_raw_spearman": metrics(v1, target)["spearman"],
         "blend_weight_calibrated_v1": 0.5,
+        "fixed_blend_gains": dict(FIXED_GAINS) if FIXED_ENCODER in x else {},
         "outer_repeat_metrics": results,
         "outer_cv": summary,
         "human_quartile_tails": score_tails(target, groups, held_scores),
