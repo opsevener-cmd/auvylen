@@ -14,7 +14,8 @@ from aevyra_inference.native_grouped_experiment import FOLDS, MAX_PHOTOS, MIN_SU
 from aevyra_inference.native_photo_experiment import SEED, photo_split
 from aevyra_inference.native_selection import grouped_folds
 
-PROTOCOL = "v11-ranking-nested-v1"
+PROTOCOL = "v11-ranking-nested-calibration-v2"
+CALIBRATORS = ("v1_offset", "v1_affine", "v1_spread")
 PENALTIES = (0.01, 0.1, 1.0, 10.0)
 KERNELS = (0.0, 0.25, 1.0)  # Linear, then RBF at two fixed bandwidths.
 
@@ -56,6 +57,35 @@ def forecast(
         np.maximum(eigenvalues, 0)[:, None] + np.asarray(penalties)
     )
     return np.asarray(cross @ vectors @ coefficients + mean, dtype=np.float64)
+
+
+def calibrate_v1(train_raw: Array, target: Array, held_raw: Array) -> dict[str, Array]:
+    """Fit monotone calibrators only on the outer training subjects; return raw scores."""
+    if (
+        train_raw.ndim != 1
+        or target.shape != train_raw.shape
+        or held_raw.ndim != 1
+        or len(train_raw) < 2
+        or not all(np.isfinite(values).all() for values in (train_raw, target, held_raw))
+    ):
+        raise ValueError("Invalid calibration input")
+    center = train_raw.mean()
+    average = target.mean()
+    centered = train_raw - center
+    variance = float(np.mean(centered**2))
+    # An offset preserves the original score scale. A nonnegative affine least
+    # squares fit cannot reverse the existing order. Spread matching explicitly
+    # targets training-set variance rather than minimizing squared error.
+    slope = 0.0
+    spread = 0.0
+    if variance > 1e-12:
+        slope = max(0.0, float(np.mean(centered * (target - average))) / variance)
+        spread = float(target.std() / np.sqrt(variance))
+    return {
+        "v1_offset": np.asarray(average + (held_raw - center), dtype=np.float64),
+        "v1_affine": np.asarray(average + slope * (held_raw - center), dtype=np.float64),
+        "v1_spread": np.asarray(average + spread * (held_raw - center), dtype=np.float64),
+    }
 
 
 def quality(predicted: Array, target: Array) -> dict[str, Any]:
@@ -149,6 +179,7 @@ def evaluate(
         outputs = np.full(n, np.nan)
         mean_baseline = np.full(n, np.nan)
         median_baseline = np.full(n, np.nan)
+        calibrated = {name: np.full(n, np.nan) for name in CALIBRATORS}
         for fold, (train, held) in enumerate(folds[repeat * FOLDS : (repeat + 1) * FOLDS]):
             check_live()
             splits.append([digests[order[i]] for i in held])
@@ -162,6 +193,8 @@ def evaluate(
             choices[recipe.key()] += 1
             mean_baseline[held] = target[train].mean()
             median_baseline[held] = np.median(target[train])
+            for name, predictions in calibrate_v1(v1[train], target[train], v1[held]).items():
+                calibrated[name][held] = predictions
             outputs[held] = forecast(
                 train_x[recipe.encoder],
                 target[train],
@@ -169,12 +202,20 @@ def evaluate(
                 recipe.gamma,
                 (recipe.alpha,),
             )[:, 0]
-        if not np.isfinite(outputs).all():
+        if not all(np.isfinite(values).all() for values in (outputs, *calibrated.values())):
             raise ValueError("Incomplete held-fold predictions")
+        # Fixed equal-weight blend, specified before seeing held labels. No
+        # blend-weight selection or refitting on the outer validation subjects.
+        blend = 0.5 * calibrated["v1_affine"] + 0.5 * outputs
         results.append(
             {
                 "v1": quality(np.clip(v1, 1, 7), target),
                 "v11": quality(np.clip(outputs, 1, 7), target),
+                **{
+                    name: quality(np.clip(values, 1, 7), target)
+                    for name, values in calibrated.items()
+                },
+                "v11_blend": quality(np.clip(blend, 1, 7), target),
                 "v11_raw_spearman": metrics(outputs, target)["spearman"],
                 "mean_baseline": baseline_quality(mean_baseline, target),
                 "median_baseline": baseline_quality(median_baseline, target),
@@ -184,7 +225,7 @@ def evaluate(
     recipe = tune(x, target, groups, SEED + 2000)
     check_live()
     summary = {}
-    for name in ("v1", "v11"):
+    for name in ("v1", "v11", *CALIBRATORS, "v11_blend"):
         rows = [repeat[name] for repeat in results]
         summary[name] = {
             metric: float(np.mean([row[metric] for row in rows]))
@@ -217,6 +258,7 @@ def evaluate(
         "outer_repeats": REPEATS,
         "split_sha256": hashlib.sha256(json.dumps(splits).encode()).hexdigest(),
         "v1_raw_spearman": metrics(v1, target)["spearman"],
+        "blend_weight_calibrated_v1": 0.5,
         "outer_repeat_metrics": results,
         "outer_cv": summary,
         "outer_recipe_counts": dict(choices),
