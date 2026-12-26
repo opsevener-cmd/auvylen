@@ -4,7 +4,7 @@ import hashlib
 
 import numpy as np
 import pytest
-from aevyra_inference.v11_experiment import calibrate_v1, evaluate, forecast
+from aevyra_inference.v11_experiment import calibrate_v1, evaluate, forecast, score_tails
 
 
 def test_ridge_path_preserves_unpenalized_intercept():
@@ -42,6 +42,19 @@ def test_nested_comparison_uses_original_scale_and_is_order_stable():
     hashes = [hashlib.sha256(str(i).encode()).hexdigest() for i in range(60)]
     run = evaluate(features, signal, baseline, groups, hashes, check_live=lambda: None)
     scores = run["outer_cv"]
+    tails = run["human_quartile_tails"]
+    for band in tails.values():
+        assert band["photos"] == 16 and band["subjects"] == 8
+        assert set(band["models"]) == {
+            "v1",
+            "v11",
+            "v11_blend",
+            "v1_offset",
+            "v1_affine",
+            "v1_spread",
+        }
+    assert tails["high"]["models"]["v1"]["bias"] < 0
+    assert tails["low"]["models"]["v1"]["bias"] > 0
     assert run["photos"] == 60 and run["subjects"] == 30
     assert scores["v1"]["spearman"] == pytest.approx(-1)
     assert scores["v1"]["pearson"] == pytest.approx(-1)
@@ -114,3 +127,16 @@ def test_calibration_is_compared_on_identical_held_subjects():
     assert scores["v1_affine"]["mae"] < scores["v1"]["mae"]
     assert scores["v1_offset"]["mae"] > scores["v1_affine"]["mae"]
     assert scores["v11_blend"]["mae"] == pytest.approx(0.5 * scores["v11"]["mae"])
+
+
+def test_score_tails_clip_each_repeat_and_suppress_small_or_overlapping_bands():
+    target = np.repeat([2.0, 4.0, 6.0], 5)
+    groups = [str(i) for i in range(len(target))]
+    predictions = {"model": [target - 2, target + 2]}
+    tails = score_tails(target, groups, predictions)
+    assert tails is not None
+    assert tails["low"]["models"]["model"] == {"prediction_mean": 2.5, "bias": 0.5, "mae": 1.5}
+    assert tails["high"]["models"]["model"] == {"prediction_mean": 5.5, "bias": -0.5, "mae": 1.5}
+    assert score_tails(np.ones_like(target), groups, predictions) is None
+    groups[-1] = groups[-2]
+    assert score_tails(target, groups, predictions) is None
