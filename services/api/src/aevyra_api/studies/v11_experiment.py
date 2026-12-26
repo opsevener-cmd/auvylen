@@ -1,6 +1,7 @@
 """Fit V1.1 development candidates in place with an explicitly reviewed Test1 roster."""
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -8,6 +9,7 @@ from pathlib import Path
 import numpy as np
 from aevyra_contracts import EngineMetadata
 from aevyra_contracts.studies import STUDY_RATING_MAX
+from aevyra_inference import v11_candidate
 from aevyra_inference.engine import EngineRegistry
 from aevyra_inference.extractors import DINOV2, create_extractor
 from aevyra_inference.photo_ridge import HEAD_SHA256, VERSION, VISION_SHA256, PhotoRidge
@@ -49,13 +51,20 @@ def validate_reviews(review: PrivateReview, alternate: PrivateReview | None) -> 
 
 
 def run(
-    engine: Engine, settings: Settings, review: PrivateReview, alternate: PrivateReview | None
+    engine: Engine,
+    settings: Settings,
+    review: PrivateReview,
+    alternate: PrivateReview | None,
+    *,
+    candidate_preview: bool = False,
 ) -> dict[str, object]:
     if not settings.research_mode or settings.public_pilot or not settings.study_collection_enabled:
         raise ValueError("Private study research is unavailable")
     if STUDY_RATING_MAX != 5:
         raise ValueError("V1.1 experiment requires the original 1–5 human rating scale")
     validate_reviews(review, alternate)
+    if candidate_preview and alternate is not None:
+        raise ValueError("The fixed V1.1 candidate uses only the reviewed CLIP encoder")
     if (
         not 60 <= len(review.portraits) <= MAX_EXPERIMENT_PHOTOS
         or len({item.subject_key for item in review.portraits}) < 30
@@ -114,14 +123,41 @@ def run(
         if dino:
             features[DINOV2] = np.asarray(dino, dtype=np.float64)
         material.payloads.clear()
-        result = evaluate(
-            features,
-            material.labels,
-            np.asarray(v1),
-            material.subjects,
-            material.digests,
-            check_live=check,
-        )
+        raw_v1 = np.asarray(v1, dtype=np.float64)
+        result: dict[str, object]
+        if candidate_preview:
+            candidate = v11_candidate.fit(
+                features[VERSION], material.labels, raw_v1, material.digests
+            )
+            encoded = v11_candidate.pack(candidate)
+            pin = hashlib.sha256(encoded).hexdigest()
+            v11_candidate.load(encoded, pin)
+            result = {
+                "protocol": "v11-candidate-preview-v1",
+                "candidate_version": v11_candidate.VERSION,
+                "fixed_recipe": v11_candidate.RECIPE,
+                "candidate_sha256": pin,
+                "candidate_bytes": len(encoded),
+                "blend_weight_calibrated_v1": v11_candidate.BLEND_WEIGHT,
+                "photos": len(material.digests),
+                "subjects": len(set(material.subjects)),
+                "human_scale": [1, 5],
+                "product_scale": [1, 7],
+                "candidate_persisted": False,
+                "checkpoint_written": False,
+                "independent_holdout_evaluated": False,
+                "v1_training_overlap_verified_absent": False,
+                "release_eligible": False,
+            }
+        else:
+            result = evaluate(
+                features,
+                material.labels,
+                raw_v1,
+                material.subjects,
+                material.digests,
+                check_live=check,
+            )
         check()
         return {
             **result,
@@ -141,6 +177,7 @@ def run(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--review-sha256", required=True)
+    parser.add_argument("--candidate-preview", action="store_true")
     parser.add_argument("--dinov2-review", type=Path)
     parser.add_argument("--dinov2-review-sha256")
     args = parser.parse_args()
@@ -156,7 +193,7 @@ def main() -> int:
                     source.read(MAX_REVIEW_BYTES + 1), args.dinov2_review_sha256
                 )
         engine = build_engine(settings := Settings())
-        report = run(engine, settings, review, alternate)
+        report = run(engine, settings, review, alternate, candidate_preview=args.candidate_preview)
         print(
             json.dumps(
                 {
