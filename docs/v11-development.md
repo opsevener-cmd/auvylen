@@ -110,9 +110,90 @@ derived-material retention and private storage is necessary before persisting
 the candidate. The storage and evaluator must check live authorization,
 source revision, withdrawal and expiry, delete or revoke stale artifacts,
 and verify the pinned encoder, old V1 head, candidate bytes, and provenance.
-This preview deliberately implements none of those persistence or release
-operations.
+The preview remains memory-only unless the separate private sealing
+procedure below is explicitly requested.
+
+## Protected candidate seal (not a release)
+
+The explicit seal mode stores the exact candidate bytes, original approved
+review and separate storage grant in **one private, immutable slot**. It
+requires the current candidate digest from a preview; a different numerical
+runtime or changed input which produces a different digest is refused.
+The envelope binds the two pinned reviews and exact candidate bytes. Its
+separate SHA-256 is the future custody commitment. It is not a public/native
+checkpoint and is not yet accepted by the sealed holdout evaluator.
+
+The slot is a sibling of the existing model and upload directories on the
+production private volume (default `/var/lib/auvylen/v11-private-candidate`).
+The existing application backup archives only the uploads and models trees;
+**exclude the private candidate slot from all other host, volume, snapshot and
+backup systems as well.** The operator must review that exclusion and the
+actual storage security, offline withdrawal monitoring, permissions for the
+RBF training embeddings and review copy, and permission lifetime before use.
+No private data or reference enters Git. This is private filesystem storage,
+not cryptographic erasure or a guarantee against a privileged VPS operator.
+
+The directory is mode 0700, and the seal and cleanup marker use mode 0600.
+The Linux worker takes the same directory lock, checks the current review
+and source revision at its existing minute cleanup interval and invalidates
+or deletes the candidate if the review expired or the source changed.
+A missing/stale cleanup marker prevents sealing and opening; dependency
+failures invalidate the lease instead of claiming successful cleanup.
+Physical deletion may be delayed during outages; immediately revoke offline
+withdrawals using the private operator command. Never reuse a restored or
+copied candidate. The mode exposes no HTTP route and does not change scoring
+flags, billing, or V1.
+
+Before real sealing, obtain a separate actual storage review and pin its
+exact private JSON bytes. The storage-grant schema in `v11_seal.StorageGrant`
+requires format `auvylen-v11-private-storage-review-v1`, scope
+`private_rbf_embeddings_and_review_retention`, exact preview
+`candidate_sha256`, development `review_sha256`, `source_revision`, exact
+`v1_head_sha256` and `v1_vision_sha256`, timezone-aware `valid_until` no later
+than the current development review, actual `storage_review_reference` and
+`withdrawal_review_reference`, and `backup_excluded: true`. These fields
+bind documented review decisions; they do not create permission. Do not
+invent evidence or extend the source review. The operator must ensure the
+worker with this cleanup implementation is deployed and healthy on the same
+private volume **before** storing anything. Merging does not deploy a worker.
+
+Only after those prerequisites, use the exact reviewed revision in the
+production Compose project and prepare the private slot once, without
+changing any serving switch:
+
+```sh
+rdc run --rm --no-deps -T api python -m aevyra_api.studies.v11_seal_operator --prepare-directory
+```
+
+Wait for a successful worker cleanup pass. The one-off candidate command
+requires both the exact storage review pin and the existing development pin.
+The grant should be mounted read-only in the one-off container; use the
+operator's trusted private path, never arguments containing evidence text:
+
+```sh
+rdc run --rm --no-deps -T --volume "$PRIVATE_STORAGE_GRANT:/run/v11-storage-grant.json:ro" api \
+  python -m aevyra_api.studies.v11_experiment --candidate-preview \
+  --review-sha256 "$TEST1_V1_REVIEW_SHA256" \
+  --storage-grant /run/v11-storage-grant.json --storage-grant-sha256 "$STORAGE_GRANT_SHA256" \
+  < "$TEST1_V1_REVIEW"
+```
+
+The returned JSON contains only aggregate pins and status. A successful seal
+sets `candidate_persisted` and `checkpoint_written` true, but not independent
+evaluation, commercial clearance or release eligibility. The slot refuses
+replacement; revoke explicitly before generating a differently reviewed
+candidate. For an offline permission withdrawal or early cleanup:
+
+```sh
+rdc run --rm --no-deps -T api python -m aevyra_api.studies.v11_seal_operator --revoke
+```
+
+Never begin real holdout recruitment on the strength of this storage change.
+Independent evaluator compatibility, separate custody, evidence of no V1
+training-subject overlap, independent validation and release review remain
+open.
 
 ## Independent release validation
 
 Keep an independent custodian-held cohort outside Test1 and all development runs. Before any release evaluation, clear overlap with documented V1 and V1.1 training subjects, collect separate authorization, freeze the winning recipe and exact fitted artifact, and preregister the two models, scoring scale and metrics before the holdout opens. Block release if training overlap cannot be ruled out. The existing sealed evaluator is tied to its own candidate format and scale. It requires a separately reviewed compatibility change before it can evaluate these two product scorers on the same valid seal. This development runner cannot open or consume that holdout and grants no release clearance.
+
