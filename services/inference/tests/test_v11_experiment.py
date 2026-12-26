@@ -4,7 +4,7 @@ import hashlib
 
 import numpy as np
 import pytest
-from aevyra_inference.v11_experiment import evaluate, forecast
+from aevyra_inference.v11_experiment import calibrate_v1, evaluate, forecast
 
 
 def test_ridge_path_preserves_unpenalized_intercept():
@@ -16,6 +16,21 @@ def test_ridge_path_preserves_unpenalized_intercept():
     np.testing.assert_allclose(linear[:, 1], [4, 4], atol=1e-5)
     rbf = forecast(train, target, np.asarray([[1.0]]), 1, (0.1,))
     assert rbf[0, 0] == pytest.approx(4)
+
+
+def test_monotone_calibration_uses_training_only():
+    raw = np.asarray([1.0, 2.0, 3.0])
+    human = np.asarray([2.0, 4.0, 6.0])
+    held = np.asarray([1.5, 4.0])
+    result = calibrate_v1(raw, human, held)
+    np.testing.assert_allclose(result["v1_offset"], [3.5, 6.0])
+    np.testing.assert_allclose(result["v1_affine"], [3.0, 8.0])
+    np.testing.assert_allclose(result["v1_spread"], [3.0, 8.0])
+    reversed_result = calibrate_v1(raw, human[::-1], held)
+    np.testing.assert_allclose(reversed_result["v1_affine"], [4.0, 4.0])
+    constant = calibrate_v1(np.ones(3), human, held)
+    np.testing.assert_allclose(constant["v1_affine"], [4.0, 4.0])
+    np.testing.assert_allclose(constant["v1_spread"], [4.0, 4.0])
 
 
 def test_nested_comparison_uses_original_scale_and_is_order_stable():
@@ -40,6 +55,10 @@ def test_nested_comparison_uses_original_scale_and_is_order_stable():
         assert scores["v11"]["rmse"] < scores[name]["rmse"]
     assert scores["v11"]["prediction_std"] > scores["v1"]["prediction_std"]
     assert abs(scores["v11"]["bias"]) < 0.1
+    assert run["blend_weight_calibrated_v1"] == 0.5
+    for name in ("v1_offset", "v1_affine", "v1_spread", "v11_blend"):
+        assert np.isfinite(scores[name]["mae"])
+        assert np.isfinite(scores[name]["rmse"])
     assert run["suggested_full_development_recipe"].startswith("linear_signal/")
     assert run["independent_holdout_evaluated"] is False and run["checkpoint_written"] is False
     order = np.arange(60)[::-1]
@@ -74,3 +93,24 @@ def test_live_check_can_end_experiment_before_any_report():
             hashes,
             check_live=withdrew,
         )
+
+
+def test_calibration_is_compared_on_identical_held_subjects():
+    labels = np.linspace(1, 5, 60)
+    raw = 0.5 * (1 + 1.5 * (labels - 1)) + 0.75
+    hashes = [hashlib.sha256(str(i).encode()).hexdigest() for i in range(60)]
+    result = evaluate(
+        {"clip": labels[:, None]},
+        labels,
+        raw,
+        [str(i) for i in range(60)],
+        hashes,
+        check_live=lambda: None,
+    )
+    scores = result["outer_cv"]
+    assert scores["v1_affine"]["mae"] < 1e-10
+    assert scores["v1_spread"]["mae"] < 1e-10
+    assert scores["v1_affine"]["spearman"] == pytest.approx(1)
+    assert scores["v1_affine"]["mae"] < scores["v1"]["mae"]
+    assert scores["v1_offset"]["mae"] > scores["v1_affine"]["mae"]
+    assert scores["v11_blend"]["mae"] == pytest.approx(0.5 * scores["v11"]["mae"])
