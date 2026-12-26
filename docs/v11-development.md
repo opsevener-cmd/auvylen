@@ -85,6 +85,34 @@ this research invocation. Report only aggregate result JSON or a safe error
 class. If the one-off container is killed by its resource limit, investigate
 available resources before retrying; do not raise production limits.
 
+## Fixed candidate preview (no persistent checkpoint)
+
+The selected development recipe is the equal-weight blend of the nonnegative
+affine-calibrated pinned V1 and a new CLIP RBF kernel ridge head with gamma 1
+and alpha 0.1. Keep the original 1–5 human votes, map the averaged targets to
+1–7, use the same normalized CLIP features and feature scaling as development
+evaluation, and clip once after blending. Full-development fitting is not
+another accuracy estimate. The suggested recipe is frozen for this candidate;
+if it changes, assign a different recipe and candidate version.
+
+A separately reviewed, current CLIP-only private roster can exercise the fixed
+recipe with the same isolated one-off container, adding
+`--candidate-preview` to the existing command. This fits in memory, encodes a
+strict fixed-layout little-endian float64 artifact, verifies its size and
+digest, and emits only the aggregate recipe and candidate fingerprint.
+No weight file is created. The exact bytes depend on the reviewed inputs and
+numerical runtime; a preview hash is not a durable sealed checkpoint.
+
+**Sensitive derived material:** the full RBF artifact includes standardized
+training embeddings, not just regression coefficients. Do not write it to the
+repository, export it, or use it in public serving. A separate review of
+derived-material retention and private storage is necessary before persisting
+the candidate. The storage and evaluator must check live authorization,
+source revision, withdrawal and expiry, delete or revoke stale artifacts,
+and verify the pinned encoder, old V1 head, candidate bytes, and provenance.
+This preview deliberately implements none of those persistence or release
+operations.
+
 ## Independent release validation
 
 Keep an independent custodian-held cohort outside Test1 and all development runs. Before any release evaluation, clear overlap with documented V1 and V1.1 training subjects, collect separate authorization, freeze the winning recipe and exact fitted artifact, and preregister the two models, scoring scale and metrics before the holdout opens. Block release if training overlap cannot be ruled out. The existing sealed evaluator is tied to its own candidate format and scale. It requires a separately reviewed compatibility change before it can evaluate these two product scorers on the same valid seal. This development runner cannot open or consume that holdout and grants no release clearance.
