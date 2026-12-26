@@ -146,6 +146,23 @@ and verify the pinned encoder, old V1 head, candidate bytes, and provenance.
 The preview remains memory-only unless the separate private sealing
 procedure below is explicitly requested.
 
+### Opt-in 1.25 gain candidate
+
+For the development-selected `fixed_blend_125` recipe use
+`--candidate-preview --gain-125` with the same approved CLIP review.
+Without the gain flag the original preview and binary layout remain unchanged.
+The new version is `clip-b32-q8-v11-blend-rbf1-a01-g125-v1` with
+`score_gain: 1.25`. For the original unclipped blend b and the training
+human mean m on the 1–7 scale, compute m + 1.25 × (b − m), then clip once.
+The center is stored in the candidate and never estimated from evaluation data.
+
+A distinct header binds the scoring rule to the candidate digest. Use the
+new preview digest for a separate storage review and include the gain flag
+when sealing it. The paired evaluation requires the exact same version in
+the preregistered plan and checks it against the sealed bytes. Old pins
+cannot authorize the new candidate. All private storage, independent test
+and release prerequisites below still apply.
+
 ## Protected candidate seal (not a release)
 
 The explicit seal mode stores the exact candidate bytes, original approved
@@ -231,8 +248,8 @@ The new `auvylen-v11-holdout-comparison-v1` private plan shares the existing
 custodian preregistration, seal validation, approval, preflight, one-shot claim
 and private audit flow. The original 1–5 native DINOv2 protocol remains intact.
 The paired path computes both scores on the same normalized CLIP embedding per
-portrait: the exact old V1 head with its original clip, and the fixed 50/50
-candidate clipped once after blending. The mean of the original 1–5 primary
+portrait: the exact old V1 head with its original clip, and the pinned 50/50
+candidate clipped once after blending and applying its versioned gain. The mean of the original 1–5 primary
 ratings is mapped to 1–7 as `1 + 1.5 × (mean − 1)`. Report paired MAE, RMSE,
 Spearman, Pearson, bias, prediction mean/standard deviation, subject-macro MAE,
 and delta in MAE and Spearman; both baselines use the same fixed development

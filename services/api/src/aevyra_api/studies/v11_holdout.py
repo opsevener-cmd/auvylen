@@ -47,7 +47,9 @@ class V11Plan(BaseModel):
     candidate_manifest_sha256: Digest  # Exact private V1.1 envelope, not a preview hash.
     development_collection_sha256: Digest  # Exact reviewed Test1 roster bytes.
     encoder: Literal["clip-b32-q8-ridge-all197-v1"]
-    candidate_version: Literal["clip-b32-q8-v11-blend-rbf1-a01-v1"]
+    candidate_version: Literal[
+        "clip-b32-q8-v11-blend-rbf1-a01-v1", "clip-b32-q8-v11-blend-rbf1-a01-g125-v1"
+    ]
     training_mean: Score  # Both constants on the original human 1–5 scale.
     training_median: Score
     development_photo_fingerprints: list[Digest] = Field(min_length=1, max_length=900)
@@ -169,7 +171,7 @@ def comparison(
             np.full(len(target), 1 + 1.5 * (plan.training_median - 1)), target
         ),
         "v1_model_version": VERSION,
-        "v11_model_version": v11_candidate.VERSION,
+        "v11_model_version": plan.candidate_version,
         "v1_head_sha256": HEAD_SHA256,
         "v1_vision_sha256": VISION_SHA256,
         "v1_inventory_sha256": plan.v1_inventory_sha256,
@@ -242,7 +244,7 @@ def prepare(
         EngineMetadata(
             slug="auvylen-v11-heldout-comparison",
             display_name="Auvylen sealed paired holdout comparison",
-            version=v11_candidate.VERSION,
+            version=plan.candidate_version,
             licensing_status="Private research evaluation only",
             provenance="Pinned CLIP, historical V1 head and reviewed V1.1 candidate seal",
             commercial_allowed=False,
@@ -259,7 +261,9 @@ def prepare(
     if sealed.grant.review_sha256 != plan.development_collection_sha256:
         raise ValueError("Paired candidate seal does not match development review")
     validate_development(engine, settings, sealed.review, plan)
-    candidate = v11_candidate.load(sealed.candidate, sealed.grant.candidate_sha256)
+    candidate = v11_candidate.load(
+        sealed.candidate, sealed.grant.candidate_sha256, expected_version=plan.candidate_version
+    )
     if not math.isclose(
         candidate.target_mean, 1 + 1.5 * (plan.training_mean - 1), rel_tol=0, abs_tol=1e-12
     ):

@@ -2,6 +2,7 @@
 
 import hashlib
 import unittest
+from dataclasses import replace
 
 import numpy as np
 from aevyra_inference.v11_candidate import DIMENSION, fit, load, pack
@@ -51,6 +52,27 @@ class CandidateTests(unittest.TestCase):
             load(mutated, pin)
         with self.assertRaises(ValueError):
             load(blob, "0" * 64)
+
+    def test_gain_round_trip_matches_centered_blend_and_rejects_version_swap(self):
+        x, labels, raw, digests, held, held_raw = fixture()
+        labels = 1 + 0.7 * (labels - 1)
+        legacy = fit(x, labels, raw, digests)
+        scaled = replace(legacy, gain_125=True)
+        payload = pack(scaled)
+        pin = hashlib.sha256(payload).hexdigest()
+        self.assertNotEqual(payload, pack(legacy))
+        self.assertNotEqual(legacy.version, scaled.version)
+        with self.assertRaisesRegex(ValueError, "version"):
+            load(payload, pin, expected_version=legacy.version)
+        with self.assertRaises(ValueError):
+            load(pack(legacy), pin)
+        restored = load(payload, pin, expected_version=scaled.version)
+        self.assertEqual(pack(restored), payload)
+        center = 1 + 1.5 * (labels.mean() - 1)
+        held_raw[[0, -1]] = [-20, 20]
+        expected = center + 1.25 * (legacy.predict_raw(held, held_raw) - center)
+        np.testing.assert_allclose(restored.predict_raw(held, held_raw), expected)
+        np.testing.assert_allclose(restored.predict(held, held_raw), np.clip(expected, 1, 7))
 
     def test_invalid_material_is_rejected(self):
         x, labels, raw, digests, held, held_raw = fixture()

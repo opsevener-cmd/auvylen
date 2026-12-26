@@ -5,6 +5,7 @@ import hashlib
 import json
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -60,6 +61,7 @@ def run(
     alternate: PrivateReview | None,
     *,
     candidate_preview: bool = False,
+    gain_125: bool = False,
     seal_candidate: Callable[[bytes], str] | None = None,
 ) -> dict[str, object]:
     if not settings.research_mode or settings.public_pilot or not settings.study_collection_enabled:
@@ -67,8 +69,8 @@ def run(
     if STUDY_RATING_MAX != 5:
         raise ValueError("V1.1 experiment requires the original 1–5 human rating scale")
     validate_reviews(review, alternate)
-    if seal_candidate is not None and not candidate_preview:
-        raise ValueError("Candidate sealing requires the fixed recipe")
+    if (gain_125 or seal_candidate is not None) and not candidate_preview:
+        raise ValueError("Candidate gain and sealing require the fixed recipe")
     if candidate_preview and alternate is not None:
         raise ValueError("The fixed V1.1 candidate uses only the reviewed CLIP encoder")
     if (
@@ -135,14 +137,17 @@ def run(
             candidate = v11_candidate.fit(
                 features[VERSION], material.labels, raw_v1, material.digests
             )
+            if gain_125:
+                candidate = replace(candidate, gain_125=True)
             encoded = v11_candidate.pack(candidate)
             pin = hashlib.sha256(encoded).hexdigest()
-            v11_candidate.load(encoded, pin)
+            v11_candidate.load(encoded, pin, expected_version=candidate.version)
             check()
             seal = seal_candidate(encoded) if seal_candidate is not None else None
             result = {
                 "protocol": "v11-candidate-sealed-v1" if seal else "v11-candidate-preview-v1",
-                "candidate_version": v11_candidate.VERSION,
+                "candidate_version": candidate.version,
+                "score_gain": candidate.gain,
                 "fixed_recipe": v11_candidate.RECIPE,
                 "candidate_sha256": pin,
                 "candidate_bytes": len(encoded),
@@ -189,11 +194,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--review-sha256", required=True)
     parser.add_argument("--candidate-preview", action="store_true")
+    parser.add_argument("--gain-125", action="store_true")
     parser.add_argument("--storage-grant", type=Path)
     parser.add_argument("--storage-grant-sha256")
     parser.add_argument("--dinov2-review", type=Path)
     parser.add_argument("--dinov2-review-sha256")
     args = parser.parse_args()
+    if args.gain_125 and not args.candidate_preview:
+        parser.error("--gain-125 requires --candidate-preview")
     if bool(args.dinov2_review) != bool(args.dinov2_review_sha256):
         parser.error("Use both the alternate review path and its trusted digest")
     if bool(args.storage_grant) != bool(args.storage_grant_sha256):
@@ -224,6 +232,7 @@ def main() -> int:
             review,
             alternate,
             candidate_preview=args.candidate_preview,
+            gain_125=args.gain_125,
             seal_candidate=seal_candidate,
         )
         print(
