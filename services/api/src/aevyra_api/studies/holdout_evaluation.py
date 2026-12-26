@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import sys
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from io import BytesIO
@@ -21,6 +22,7 @@ from aevyra_inference.native import Array, NativeHead, metrics
 from aevyra_inference.native_checkpoint import Manifest, load
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -44,6 +46,9 @@ from aevyra_api.studies.holdout_control import (
 from aevyra_api.studies.legacy_photo_experiment import decoded_digest
 from aevyra_api.studies.models import Study, StudyAudit
 from aevyra_api.studies.service import UNFILLED_PLACEHOLDER, Studies
+from aevyra_api.studies.v11_holdout import FORMAT as PAIRED_FORMAT
+from aevyra_api.studies.v11_holdout import V11Plan, comparison
+from aevyra_api.studies.v11_holdout import prepare as prepare_pair
 
 FORMAT = "auvylen-holdout-aggregate-v1"
 MAX_PLAN_BYTES = 1024 * 1024
@@ -66,9 +71,14 @@ class Plan(BaseModel):
     development_review_reference: str = Field(min_length=3, max_length=200)
 
 
-def parse_plan(raw: bytes, pin: str) -> Plan:
+def parse_plan(raw: bytes, pin: str) -> Plan | V11Plan:
     if len(raw) > MAX_PLAN_BYTES or hashlib.sha256(raw).hexdigest() != pin:
         raise ValueError("Evaluation plan pin mismatch")
+    parsed = json.loads(raw)
+    if isinstance(parsed, dict) and parsed.get("format") == PAIRED_FORMAT:
+        paired = V11Plan.model_validate_json(raw)
+        paired.validate_pins()
+        return paired
     plan = Plan.model_validate_json(raw)
     if (
         plan.encoder not in (BASELINE, DINOV2)
@@ -94,7 +104,12 @@ class Snapshot:
 
 
 def check_snapshot(
-    data: Studies, session: Session, study: Study, plan: Plan, pin: str, seal: str
+    data: Studies,
+    session: Session,
+    study: Study,
+    plan: Plan | V11Plan,
+    pin: str,
+    seal: str,
 ) -> Snapshot:
     """Recompute the existing seal exactly; refuse changed/expired/unreviewed records."""
     gate(data.settings, study)
@@ -127,7 +142,7 @@ def check_snapshot(
         raise ValueError("Holdout evaluation approval expired")
 
     entries = live_entries(data, session, study, consent, aware(registered.created_at), until, seal)
-    development = set(plan.development_photo_fingerprints)
+    development = development_fingerprints(plan)
     if any({entry.pixel_sha256, entry.byte_sha256} & development for entry in entries):
         raise ValueError("Holdout photograph is not independent")
     return Snapshot(
@@ -141,6 +156,13 @@ def check_snapshot(
         actor,
         entries,
     )
+
+
+def development_fingerprints(plan: Plan | V11Plan) -> set[str]:
+    fingerprints = set(plan.development_photo_fingerprints)
+    if isinstance(plan, V11Plan):
+        fingerprints.update(plan.v1_photo_fingerprints)
+    return fingerprints
 
 
 def checked_candidate(
@@ -217,23 +239,32 @@ def read_payload(store: PrivateArtifactStore, study_id: UUID, entry: Entry) -> b
     return raw
 
 
-def aggregate(snapshot: Snapshot, predicted: Array, plan: Plan) -> dict[str, Any]:
+def aggregate(snapshot: Snapshot, predicted: Array, plan: Plan | V11Plan) -> dict[str, Any]:
     y = np.asarray([e.label for e in snapshot.entries], dtype=np.float64)
-    if predicted.shape != y.shape or not np.isfinite(predicted).all():
-        raise ValueError("Invalid holdout predictions")
-    error = np.abs(predicted - y)
-    subjects = np.asarray([str(e.subject) for e in snapshot.entries])
-    unique = set(subjects)
+    groups = [str(e.subject) for e in snapshot.entries]
+    unique = set(groups)
+    if isinstance(plan, V11Plan):
+        results = comparison(predicted, y, groups, plan)
+    else:
+        if predicted.shape != y.shape or not np.isfinite(predicted).all():
+            raise ValueError("Invalid holdout predictions")
+        error = np.abs(predicted - y)
+        subjects = np.asarray(groups)
+        results = {
+            "validation": metrics(predicted, y),
+            "subject_macro_mae": float(
+                np.mean([error[subjects == s].mean() for s in sorted(unique)])
+            ),
+            "development_mean_baseline": metrics(np.full(len(y), plan.training_mean), y),
+            "development_median_baseline": metrics(np.full(len(y), plan.training_median), y),
+        }
     return {
-        "protocol": FORMAT,
+        "protocol": plan.format,
         "fixture_only": snapshot.fixture,
         "photos": len(y),
         "subjects": len(unique),
         "primary_ratings": sum(e.ratings for e in snapshot.entries),
-        "validation": metrics(predicted, y),
-        "subject_macro_mae": float(np.mean([error[subjects == s].mean() for s in sorted(unique)])),
-        "development_mean_baseline": metrics(np.full(len(y), plan.training_mean), y),
-        "development_median_baseline": metrics(np.full(len(y), plan.training_median), y),
+        **results,
         "holdout_seal_sha256": snapshot.seal,
         "source_revision": snapshot.revision,
         "candidate_manifest_sha256": plan.candidate_manifest_sha256,
@@ -255,14 +286,32 @@ def aggregate(snapshot: Snapshot, predicted: Array, plan: Plan) -> dict[str, Any
 
 def run(
     data: Studies,
-    plan: Plan,
+    plan: Plan | V11Plan,
     pin: str,
     seal: str,
-    candidate: Path,
+    candidate: Path | None,
     *,
     fixture: bool,
     preflight: bool = False,
+    engine: Engine | None = None,
+    historical_inventory: Path | None = None,
 ) -> dict[str, Any]:
+    # Verify the exact private paired candidate and its development authorization
+    # before obtaining any holdout records, even for a completed report retrieval.
+    paired = None
+    if isinstance(plan, V11Plan):
+        if candidate is not None:
+            raise ValueError("Paired evaluation uses the protected candidate slot")
+        if not fixture and not data.settings.study_holdout_real_evaluation_enabled:
+            raise ValueError("Real holdout evaluation unavailable")
+        paired = prepare_pair(plan, data.settings, engine, historical_inventory, fixture=fixture)
+    elif candidate is None or historical_inventory is not None:
+        raise ValueError("Native holdout evaluation requires its own candidate directory")
+
+    def live_candidate() -> None:
+        if paired is not None:
+            paired.check_live()
+
     # Lock the study for each short transaction; do not hold it during inference.
     def checked(session: Session) -> tuple[Study, Snapshot]:
         study = data.study(session, plan.study_id)
@@ -271,6 +320,7 @@ def run(
             raise ValueError("Explicit evaluation mode does not match the holdout")
         return study, result
 
+    live_candidate()
     with data.sessions.begin() as session:
         study, snapshot = checked(session)
         if completed := records(session, study, COMPLETED):
@@ -285,19 +335,38 @@ def run(
             result = completed.details.get("report")
             if not isinstance(result, dict):
                 raise ValueError("Invalid completed aggregate")
+            live_candidate()
             return dict(result)
         if records(session, study, STARTED):
             raise ValueError("An evaluation attempt was already claimed")
 
-    head, manifest = checked_candidate(plan, candidate, data.settings, fixture=fixture)
-    if datetime.fromisoformat(manifest.created_at) > snapshot.registered_at:
+    predict: Callable[[Sequence[bytes]], Array]
+    if paired is not None:
+        if paired.valid_until < snapshot.approved_until:
+            raise ValueError("Candidate authorization ends before holdout approval")
+        created_at = paired.created_at
+        predict = paired.predict
+    else:
+        if not isinstance(plan, Plan) or candidate is None:
+            raise ValueError("Native candidate is missing")
+        head, manifest = checked_candidate(plan, candidate, data.settings, fixture=fixture)
+        created_at = datetime.fromisoformat(manifest.created_at)
+        extractor = create_extractor(plan.encoder, data.settings.private_model_root / "pretrained")
+
+        def native_predict(payloads: Sequence[bytes]) -> Array:
+            x = np.asarray(extractor.extract_batch(list(payloads)), dtype=np.float64)
+            return head.predict(x)
+
+        predict = native_predict
+
+    if created_at > snapshot.registered_at:
         raise ValueError("Candidate does not predate plan registration")
-    extractor = create_extractor(plan.encoder, data.settings.private_model_root / "pretrained")
     store = PrivateArtifactStore(data.settings.private_upload_root / "study-holdout")
     # A no-inference preflight checks actual stored artifacts and decoded duplicates.
     # Do it before the one-shot claim so ordinary setup failures can be corrected.
-    seen = set(plan.development_photo_fingerprints)
+    seen = development_fingerprints(plan)
     for batch in batched(snapshot.entries, BATCH):
+        live_candidate()
         with data.sessions.begin() as session:
             _, current = checked(session)
             if current != snapshot:
@@ -307,11 +376,13 @@ def run(
             if digest in seen:
                 raise ValueError("Duplicate decoded holdout portrait")
             seen.add(digest)
+    live_candidate()
     if preflight:
         with data.sessions.begin() as session:
             _, current = checked(session)
             if current != snapshot:
                 raise ValueError("Holdout changed during preflight")
+        live_candidate()
         return {
             "status": "ready_for_fixed_aggregate",
             "fixture_only": snapshot.fixture,
@@ -336,23 +407,26 @@ def run(
             )
         )
 
-    all_predictions: list[float] = []
+    all_predictions: list[Array] = []
     for batch in batched(snapshot.entries, BATCH):
+        live_candidate()
         with data.sessions.begin() as session:
             _, current = checked(session)
             if current != snapshot:
                 raise ValueError("Holdout changed during evaluation")
         payloads = [read_payload(store, snapshot.study_id, entry) for entry in batch]
-        x = np.asarray(extractor.extract_batch(payloads), dtype=np.float64)
+        values = predict(payloads)
         payloads.clear()
-        values = head.predict(x)
-        if len(values) != len(batch):
-            raise ValueError("Invalid holdout prediction count")
-        all_predictions.extend(float(v) for v in values)
+        expected_shape = (len(batch), 2) if paired is not None else (len(batch),)
+        if values.shape != expected_shape or not np.isfinite(values).all():
+            raise ValueError("Invalid holdout prediction count or values")
+        all_predictions.append(values)
+        live_candidate()
 
-    report = aggregate(snapshot, np.asarray(all_predictions, dtype=np.float64), plan)
+    report = aggregate(snapshot, np.concatenate(all_predictions), plan)
     report["plan_sha256"] = pin
-    # Audit and final live seal check are atomic with respect to study mutations.
+    # Audit and final live seal check are atomic with respect to holdout mutations.
+    live_candidate()
     with data.sessions.begin() as session:
         study, current = checked(session)
         attempt = records(session, study, STARTED)
@@ -372,10 +446,12 @@ def run(
                 details={**binding, "report": report},
             )
         )
+    live_candidate()
     with data.sessions.begin() as session:
         _, current = checked(session)
         if current != snapshot:
             raise ValueError("Holdout changed before returning report")
+    live_candidate()
     return report
 
 
@@ -383,7 +459,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan-sha256", required=True)
     parser.add_argument("--seal-sha256")
-    parser.add_argument("--candidate-dir", required=True, type=Path)
+    parser.add_argument("--candidate-dir", type=Path)
+    parser.add_argument("--historical-v1-inventory", type=Path)
     parser.add_argument("--mode", required=True, choices=("fixture", "real"))
     stage = parser.add_mutually_exclusive_group()
     stage.add_argument("--preflight-only", action="store_true")
@@ -395,11 +472,40 @@ def main() -> int:
     try:
         plan = parse_plan(sys.stdin.buffer.read(MAX_PLAN_BYTES + 1), args.plan_sha256)
         settings = Settings()
-        if args.readiness_only:
+        if isinstance(plan, V11Plan):
+            if args.candidate_dir is not None or args.historical_v1_inventory is None:
+                raise ValueError("Paired plan requires its reviewed historical V1 inventory")
+            if args.mode != "real":
+                raise ValueError("Paired fixture execution is restricted to isolated tests")
+        elif args.candidate_dir is None or args.historical_v1_inventory is not None:
+            raise ValueError("Native plan requires its own candidate directory")
+        if args.readiness_only and isinstance(plan, Plan):
             result = readiness(plan, args.candidate_dir, settings, fixture=args.mode == "fixture")
             print(json.dumps(result, sort_keys=True, allow_nan=False))
             return 0
         engine = build_engine(settings)
+        if args.readiness_only and isinstance(plan, V11Plan):
+            pair = prepare_pair(plan, settings, engine, args.historical_v1_inventory, fixture=False)
+            payload = BytesIO()
+            Image.new("RGB", (224, 224), (48, 96, 144)).save(payload, format="PNG")
+            predicted = pair.predict([payload.getvalue()])
+            if predicted.shape != (1, 2) or not np.isfinite(predicted).all():
+                raise ValueError("Invalid generated paired readiness probe")
+            pair.check_live()
+            print(
+                json.dumps(
+                    {
+                        "status": "technical_ready",
+                        "protocol": PAIRED_FORMAT,
+                        "candidate_manifest_sha256": plan.candidate_manifest_sha256,
+                        "development_authorization_checked": True,
+                        "holdout_authorization_checked": False,
+                    },
+                    sort_keys=True,
+                    allow_nan=False,
+                )
+            )
+            return 0
         data = Studies(sessionmaker(engine, expire_on_commit=False), settings)
         result = run(
             data,
@@ -409,6 +515,8 @@ def main() -> int:
             args.candidate_dir,
             fixture=args.mode == "fixture",
             preflight=args.preflight_only,
+            engine=engine,
+            historical_inventory=args.historical_v1_inventory,
         )
         print(json.dumps(result, sort_keys=True, allow_nan=False))
         return 0
