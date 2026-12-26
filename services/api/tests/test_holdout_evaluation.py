@@ -1,6 +1,7 @@
 """Fake accounts, generated pixels, mathematical labels: no real participants."""
 
 import hashlib
+import json
 import sys
 from datetime import timedelta
 from io import BytesIO, TextIOWrapper
@@ -11,8 +12,10 @@ import pytest
 from aevyra_api.commercial.models import now
 from aevyra_api.studies import holdout_control as control
 from aevyra_api.studies import holdout_evaluation as ev
+from aevyra_api.studies import v11_holdout as paired
 from aevyra_api.studies.holdout_control import APPROVED, COMPLETED, RENEWED, STARTED
 from aevyra_api.studies.models import Assignment, Photo, Study, StudyAudit
+from aevyra_inference import v11_candidate
 from aevyra_inference.extractors import BASELINE, dimension
 from aevyra_inference.native import fit_head
 from aevyra_inference.native_checkpoint import new_manifest, write
@@ -32,7 +35,7 @@ def login(credits, name):
 
 
 @pytest.fixture
-def sealed_fixture(credits, tmp_path):
+def sealed_fixture(credits, tmp_path, request):
     data = setup(credits, tmp_path)
     data.settings.private_model_root = tmp_path / "models"
     name = "aggregate-fixture-custodian"
@@ -96,6 +99,32 @@ def sealed_fixture(credits, tmp_path):
         development_photo_fingerprints=[digest],
         development_review_reference="generated-fixture-review",
     )
+    if getattr(request, "param", None) == "paired":
+        features = np.random.default_rng(42).normal(size=(60, 512))
+        features /= np.linalg.norm(features, axis=1, keepdims=True)
+        labels = np.linspace(1, 5, 60)
+        fixed = v11_candidate.fit(
+            features,
+            labels,
+            np.linspace(2, 4, 60),
+            [f"{i:064x}" for i in range(60)],
+        )
+        model_pin = hashlib.sha256(v11_candidate.pack(fixed)).hexdigest()
+        candidate = (fixed, now())
+        plan = paired.V11Plan(
+            study_id=UUID(study),
+            candidate_manifest_sha256=model_pin,
+            development_collection_sha256=digest,
+            encoder=paired.VERSION,
+            candidate_version=v11_candidate.VERSION,
+            training_mean=float(labels.mean()),
+            training_median=float(np.median(labels)),
+            development_photo_fingerprints=[digest],
+            development_review_reference="generated-fixture-development-review",
+            v1_inventory_sha256="a" * 64,
+            v1_photo_fingerprints=["b" * 64],
+            v1_subject_overlap_review_reference="generated-fixture-independence-review",
+        )
     raw = plan.model_dump_json().encode()
     pin = hashlib.sha256(raw).hexdigest()
     assert ev.parse_plan(raw, pin) == plan
@@ -384,3 +413,129 @@ def test_renewal_refuses_invalidated_holdout(credits, approved_fixture, monkeypa
     assert post(credits, f"/{study}/holdout-evaluation/renew", body).status_code == 409
     with data.sessions() as session:
         assert session.scalar(select(StudyAudit.id).where(StudyAudit.action == RENEWED)) is None
+
+
+def paired_fixture_runtime(candidate, live, infer_hook):
+    fixed, created_at = candidate
+
+    def embedding(payload):
+        seed = int.from_bytes(hashlib.sha256(payload).digest()[:8], "little")
+        return np.random.default_rng(seed).normal(size=512)
+
+    def old(vector):
+        return float(3 + vector[0] / np.linalg.norm(vector))
+
+    def predict(payloads):
+        infer_hook()
+        return paired.pair_predictions(embedding, old, fixed, payloads)
+
+    return paired.PairRuntime(created_at, now() + timedelta(hours=2), predict, live)
+
+
+@pytest.mark.parametrize("sealed_fixture", ["paired"], indirect=True)
+def test_paired_fixture_same_holdout_one_shot(credits, approved_fixture, monkeypatch):
+    data, plan, pin, seal, candidate, study, photos, _ = approved_fixture
+    calls = 0
+    valid = True
+
+    def live():
+        if not valid:
+            raise ValueError("fixture candidate authorization revoked")
+
+    def inference():
+        nonlocal calls
+        calls += 1
+
+    runtime = paired_fixture_runtime(candidate, live, inference)
+    monkeypatch.setattr(ev, "prepare_pair", lambda *args, **kwargs: runtime)
+    with pytest.raises(ValueError, match="Real holdout evaluation unavailable"):
+        ev.run(data, plan, pin, seal, None, fixture=False)
+    assert ev.run(data, plan, pin, seal, None, fixture=True, preflight=True)["photos"] == 5
+    assert calls == 0
+    with data.sessions() as session:
+        assert session.scalar(select(StudyAudit.id).where(StudyAudit.action == STARTED)) is None
+    report = ev.run(data, plan, pin, seal, None, fixture=True)
+    assert report["protocol"] == paired.FORMAT
+    assert report["v1"]["n"] == report["v11"]["n"] == report["photos"] == 5
+    assert report["human_scale"] == [1, 5]
+    assert report["product_scale"] == [1, 7]
+    assert report["mae_delta_v11_minus_v1"] == pytest.approx(
+        report["v11"]["mae"] - report["v1"]["mae"]
+    )
+    assert not report["release_eligible"] and not report["independent_holdout_evaluated"]
+    assert all(str(pid) not in repr(report) for pid in photos)
+    assert calls == 2  # Five portraits in the shared four-portrait batches.
+    assert ev.run(data, plan, pin, seal, None, fixture=True) == report
+    assert calls == 2
+    valid = False
+    with pytest.raises(ValueError, match="candidate authorization revoked"):
+        ev.run(data, plan, pin, seal, None, fixture=True)
+
+
+@pytest.mark.parametrize("sealed_fixture", ["paired"], indirect=True)
+def test_paired_candidate_revoked_during_batch(approved_fixture, monkeypatch):
+    data, plan, pin, seal, candidate, *_ = approved_fixture
+    valid = True
+
+    def live():
+        if not valid:
+            raise ValueError("fixture candidate authorization revoked")
+
+    def inference():
+        nonlocal valid
+        valid = False
+
+    runtime = paired_fixture_runtime(candidate, live, inference)
+    monkeypatch.setattr(ev, "prepare_pair", lambda *args, **kwargs: runtime)
+    with pytest.raises(ValueError, match="candidate authorization revoked"):
+        ev.run(data, plan, pin, seal, None, fixture=True)
+    with data.sessions() as session:
+        assert session.scalar(select(StudyAudit.id).where(StudyAudit.action == STARTED))
+        assert session.scalar(select(StudyAudit.id).where(StudyAudit.action == COMPLETED)) is None
+
+
+def test_paired_product_scale_and_historical_inventory(tmp_path):
+    history = {
+        "format": paired.INVENTORY_FORMAT,
+        "v1_head_sha256": paired.HEAD_SHA256,
+        "v1_vision_sha256": paired.VISION_SHA256,
+        "original_training_manifest_sha256": "a" * 64,
+        "subject_roster_sha256": "b" * 64,
+        "photo_fingerprints": ["c" * 64],
+        "inventory_review_reference": "synthetic-history-review",
+        "complete_training_inventory_reviewed": True,
+    }
+    raw = json.dumps(history).encode()
+    path = tmp_path / "synthetic-history.json"
+    path.write_bytes(raw)
+    plan = paired.V11Plan(
+        study_id=UUID(int=1),
+        candidate_manifest_sha256="d" * 64,
+        development_collection_sha256="e" * 64,
+        encoder=paired.VERSION,
+        candidate_version=v11_candidate.VERSION,
+        training_mean=3,
+        training_median=3,
+        development_photo_fingerprints=["f" * 64],
+        development_review_reference="synthetic-development-review",
+        v1_inventory_sha256=hashlib.sha256(raw).hexdigest(),
+        v1_photo_fingerprints=["c" * 64],
+        v1_subject_overlap_review_reference="synthetic-independence-review",
+    )
+    assert paired.read_inventory(path, plan).photo_fingerprints == history["photo_fingerprints"]
+    assert ev.development_fingerprints(plan) == {"c" * 64, "f" * 64}
+    path.write_bytes(raw + b" ")
+    with pytest.raises(ValueError, match="inventory pin mismatch"):
+        paired.read_inventory(path, plan)
+    with pytest.raises(ValueError, match="historical inventory"):
+        paired.prepare(plan, None, None, None, fixture=True)
+    result = paired.comparison(
+        np.asarray([[2, 1], [3, 4], [6, 7]], dtype=np.float64),
+        np.asarray([1, 3, 5], dtype=np.float64),
+        ["synthetic-a", "synthetic-b", "synthetic-c"],
+        plan,
+    )
+    assert result["v1"]["mae"] == pytest.approx(1.0)
+    assert result["v11"]["mae"] == 0
+    assert result["v11"]["spearman"] == pytest.approx(1.0)
+    assert result["development_mean_baseline"]["mae"] == 2.0
