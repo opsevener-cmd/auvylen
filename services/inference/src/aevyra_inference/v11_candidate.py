@@ -15,6 +15,7 @@ from aevyra_inference.native_photo_experiment import photo_split
 from aevyra_inference.v11_experiment import kernel
 
 VERSION = "clip-b32-q8-v11-blend-rbf1-a01-v1"
+GAIN_VERSION = "clip-b32-q8-v11-blend-rbf1-a01-g125-v1"
 RECIPE = "clip-b32-q8-ridge-all197-v1/rbf-1/0.1"
 DIMENSION = 512
 MIN_PHOTOS = 60
@@ -23,6 +24,7 @@ ALPHA = 0.1
 GAMMA = 1.0
 BLEND_WEIGHT = 0.5
 MAGIC = b"AUVYLEN-V11-BLEND-F64-V1\0"
+GAIN_MAGIC = b"AUVYLEN-V11-BLEND-F64-G125-V1\0"
 
 
 def _valid_features(x: Array) -> bool:
@@ -45,9 +47,18 @@ class Candidate:
     target_mean: float
     v1_center: float
     v1_slope: float
+    gain_125: bool = False
+
+    @property
+    def version(self) -> str:
+        return GAIN_VERSION if self.gain_125 else VERSION
+
+    @property
+    def gain(self) -> float:
+        return 1.25 if self.gain_125 else 1.0
 
     def validate(self) -> None:
-        if self.support.ndim != 2:
+        if not isinstance(self.gain_125, bool) or self.support.ndim != 2:
             raise ValueError("Invalid private V1.1 support matrix")
         n = len(self.support)
         if (
@@ -82,10 +93,10 @@ class Candidate:
         cross = cross - cross.mean(1, keepdims=True) - self.gram_columns + self.gram_mean
         new = cross @ self.dual + self.target_mean
         calibrated = self.target_mean + self.v1_slope * (v1_raw - self.v1_center)
-        return np.asarray(
-            BLEND_WEIGHT * calibrated + (1 - BLEND_WEIGHT) * new,
-            dtype=np.float64,
-        )
+        blend = BLEND_WEIGHT * calibrated + (1 - BLEND_WEIGHT) * new
+        if self.gain_125:
+            blend = self.target_mean + self.gain * (blend - self.target_mean)
+        return np.asarray(blend, dtype=np.float64)
 
     def predict(self, features: Array, v1_raw: Array) -> Array:
         return np.asarray(np.clip(self.predict_raw(features, v1_raw), 1, 7), dtype=np.float64)
@@ -148,15 +159,17 @@ def pack(candidate: Candidate) -> bytes:
             [candidate.gram_mean, candidate.target_mean, candidate.v1_center, candidate.v1_slope],
         ]
     )
-    return MAGIC + len(candidate.support).to_bytes(4, "little") + values.astype("<f8").tobytes()
+    header = GAIN_MAGIC if candidate.gain_125 else MAGIC
+    return header + len(candidate.support).to_bytes(4, "little") + values.astype("<f8").tobytes()
 
 
-def load(raw: bytes, expected_sha256: str) -> Candidate:
+def load(raw: bytes, expected_sha256: str, *, expected_version: str | None = None) -> Candidate:
     """Use only with a separately reviewed exact digest and authorized source."""
-    if not raw.startswith(MAGIC) or len(raw) < len(MAGIC) + 4:
+    header = GAIN_MAGIC if raw.startswith(GAIN_MAGIC) else MAGIC
+    if not raw.startswith(header) or len(raw) < len(header) + 4:
         raise ValueError("Invalid V1.1 candidate header")
-    offset = len(MAGIC) + 4
-    n = int.from_bytes(raw[len(MAGIC) : offset], "little")
+    offset = len(header) + 4
+    n = int.from_bytes(raw[len(header) : offset], "little")
     count = 2 * DIMENSION + n * DIMENSION + 2 * n + 4
     if (
         not MIN_PHOTOS <= n <= MAX_PHOTOS
@@ -177,6 +190,9 @@ def load(raw: bytes, expected_sha256: str) -> Candidate:
         float(values[-3]),
         float(values[-2]),
         float(values[-1]),
+        gain_125=header == GAIN_MAGIC,
     )
+    if expected_version is not None and candidate.version != expected_version:
+        raise ValueError("Candidate version differs from the pinned version")
     candidate.validate()
     return candidate

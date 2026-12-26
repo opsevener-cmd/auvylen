@@ -3,6 +3,7 @@
 import hashlib
 import json
 import sys
+from dataclasses import replace
 from datetime import timedelta
 from io import BytesIO, TextIOWrapper
 from uuid import UUID
@@ -99,7 +100,7 @@ def sealed_fixture(credits, tmp_path, request):
         development_photo_fingerprints=[digest],
         development_review_reference="generated-fixture-review",
     )
-    if getattr(request, "param", None) == "paired":
+    if getattr(request, "param", None) in ("paired", "paired_gain"):
         features = np.random.default_rng(42).normal(size=(60, 512))
         features /= np.linalg.norm(features, axis=1, keepdims=True)
         labels = np.linspace(1, 5, 60)
@@ -109,6 +110,8 @@ def sealed_fixture(credits, tmp_path, request):
             np.linspace(2, 4, 60),
             [f"{i:064x}" for i in range(60)],
         )
+        if request.param == "paired_gain":
+            fixed = replace(fixed, gain_125=True)
         model_pin = hashlib.sha256(v11_candidate.pack(fixed)).hexdigest()
         candidate = (fixed, now())
         plan = paired.V11Plan(
@@ -116,7 +119,7 @@ def sealed_fixture(credits, tmp_path, request):
             candidate_manifest_sha256=model_pin,
             development_collection_sha256=digest,
             encoder=paired.VERSION,
-            candidate_version=v11_candidate.VERSION,
+            candidate_version=fixed.version,
             training_mean=float(labels.mean()),
             training_median=float(np.median(labels)),
             development_photo_fingerprints=[digest],
@@ -432,7 +435,7 @@ def paired_fixture_runtime(candidate, live, infer_hook):
     return paired.PairRuntime(created_at, now() + timedelta(hours=2), predict, live)
 
 
-@pytest.mark.parametrize("sealed_fixture", ["paired"], indirect=True)
+@pytest.mark.parametrize("sealed_fixture", ["paired", "paired_gain"], indirect=True)
 def test_paired_fixture_same_holdout_one_shot(credits, approved_fixture, monkeypatch):
     data, plan, pin, seal, candidate, study, photos, _ = approved_fixture
     calls = 0
@@ -456,6 +459,7 @@ def test_paired_fixture_same_holdout_one_shot(credits, approved_fixture, monkeyp
         assert session.scalar(select(StudyAudit.id).where(StudyAudit.action == STARTED)) is None
     report = ev.run(data, plan, pin, seal, None, fixture=True)
     assert report["protocol"] == paired.FORMAT
+    assert report["v11_model_version"] == candidate[0].version
     assert report["v1"]["n"] == report["v11"]["n"] == report["photos"] == 5
     assert report["human_scale"] == [1, 5]
     assert report["product_scale"] == [1, 7]
