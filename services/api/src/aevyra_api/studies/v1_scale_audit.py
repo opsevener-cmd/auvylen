@@ -6,7 +6,9 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from aevyra_contracts import EngineMetadata
 from aevyra_contracts.studies import STUDY_RATING_MAX
+from aevyra_inference.engine import EngineRegistry
 from aevyra_inference.photo_ridge import VERSION, PhotoRidge
 from aevyra_inference.v1_scale_audit import audit_scores
 from PIL import Image
@@ -66,6 +68,21 @@ def run(
         raise ValueError("Audit requires 60–300 reviewed photos")
     if len({item.subject_key for item in review.portraits}) < 30:
         raise ValueError("Audit requires at least 30 documented depicted subjects")
+    EngineRegistry.check_policy(
+        EngineMetadata(
+            slug="auvylen-v1-scale-audit",
+            display_name="Auvylen V1 private scale audit",
+            version=VERSION,
+            licensing_status="Private research only; separately reviewed artifacts",
+            provenance="Pinned V1 artifacts and reviewed Test1 primary human annotations",
+            research_allowed=True,
+            commercial_allowed=False,
+            production_enabled=False,
+            synthetic=False,
+        ),
+        production=False,
+        purpose="research",
+    )
     min_raters = settings.study_export_min_raters
     with Session(engine, autoflush=False) as session, session.begin():
         session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
