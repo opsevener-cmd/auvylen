@@ -50,3 +50,25 @@ def test_withdrawal_fences_results_and_clears_payloads(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="withdrawn"):
         audit.score_material(data, tmp_path, check_live=live)
     assert not data.payloads
+
+def test_engine_policy_runs_before_data_access(monkeypatch):
+    settings = SimpleNamespace(
+        research_mode=True, public_pilot=False, study_collection_enabled=True
+    )
+    review = SimpleNamespace(
+        experiment_encoder=audit.VERSION,
+        encoder_review_reference="fixture",
+        portraits=[SimpleNamespace(subject_key=str(i)) for i in range(60)],
+    )
+    policy = Mock(side_effect=RuntimeError("policy refused"))
+    session = Mock()
+    monkeypatch.setattr(audit.EngineRegistry, "check_policy", policy)
+    monkeypatch.setattr(audit, "Session", session)
+    with pytest.raises(RuntimeError, match="policy refused"):
+        audit.run(None, settings, "fixture", review)
+    policy.assert_called_once()
+    assert policy.call_args.kwargs == {"production": False, "purpose": "research"}
+    info = policy.call_args.args[0]
+    assert info.version == audit.VERSION and info.research_allowed
+    assert not info.production_enabled and not info.commercial_allowed
+    session.assert_not_called()
