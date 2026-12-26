@@ -43,6 +43,22 @@ independent test or release decision. No prediction or calibration
 coefficient is persisted. Compare controls with the pinned V1 and trained
 candidate before selecting which recipe to freeze for independent validation.
 
+### High and low score diagnostics
+
+The additive `human_quartile_tails` field groups photos by their human 1–7
+means at or below the 25th percentile and at or above the 75th percentile.
+Linear quantile interpolation includes all ties at each boundary. Both groups
+are omitted (the field is null) if cutoffs coincide or either group has fewer
+than five distinct subjects. Counts refer to one roster, regardless of repeats.
+
+For each group compare human mean with each model's clipped prediction mean,
+signed bias (prediction minus human) and MAE. Errors are computed per photo
+and repeat before averaging. The fixed V1 needs only one pass. Negative bias
+in the high group shows underprediction relative to that panel. Compare both
+groups since a uniform increase can worsen low scores. These descriptive
+development results reflect panel noise too. They do not tune models, certify
+a frozen candidate or establish independent performance.
+
 ## Run in the authorized private research environment
 
 Use the existing [Test1 authorization procedure](phase7a/legacy-study-reuse.md) with the exact review scope for V1 evaluation and V1.1 development. If comparing DINOv2, provide its own pinned review covering the same portrait, rater and vote roster. Both reviews must be current. Keep references, images, individual votes and weights in the authorized environment. The runner checks live eligibility before reads, between extraction batches, at each outer fold and before it returns aggregate results. It verifies the V1 head and graph pins without enabling serving.

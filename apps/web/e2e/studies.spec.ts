@@ -305,24 +305,37 @@ test("external import after a stale Owner sign-in: confirm, import 47, replay, a
     ["invalid receipt", route=>route.fulfill({status:200,contentType:"application/json",body:"{\"unexpected\":true}"}), /invalid import receipt/],
   ];
   const importButton = panel.getByRole("button",{name:"Import reviewed portraits"});
-  for (const [scenario, handler, message] of failures) {
+  // Keep interception enabled until the last refresh finishes. Removing a
+  // one-shot route while the panel issues its GETs can strand a paused request.
+  const detailPath = `${base}/${study}`;
+  let attempts = 0;
+  await page.route(url => url.pathname === `${detailPath}/external-imports`, async route => {
+    expect(route.request().method()).toBe("POST");
+    const failure = failures[attempts++];
+    if (!failure) {
+      await route.abort();
+      throw new Error("Unexpected extra external import attempt");
+    }
+    await failure[1](route);
+  });
+  for (const [index, [scenario, , message]] of failures.entries()) {
     await test.step(scenario, async () => {
-      // The receipt/alert renders before the parent finishes refreshing the study.
-      // Wait for the previous action to unlock before observing this attempt's GET.
       await expect(importButton).toBeEnabled({timeout: 30000});
-      await page.route("**/external-imports", handler, {times:1});
       const [refreshed] = await Promise.all([
-        page.waitForResponse(response =>
-          response.request().method() === "GET" && new URL(response.url()).pathname === `${base}/${study}`,
-          {timeout: 30000}),
-        importButton.click(),
+        page.waitForResponse(response => attempts === index + 1 &&
+          response.request().method() === "GET" && new URL(response.url()).pathname === detailPath),
+        (async () => {
+          await importButton.click();
+          await expect(panel.getByRole("alert")).toHaveText(message, {timeout: 15000});
+          expect(attempts).toBe(index + 1);
+        })(),
       ]);
       expect(refreshed.ok()).toBe(true);
       expect(await refreshed.json()).toMatchObject({photo_count: before[0]+47, rating_count: before[1]});
-      await expect(panel.getByRole("alert")).toHaveText(message);
       await expect(importButton).toBeEnabled();
     });
   }
+  expect(attempts).toBe(failures.length);
   expect(errors).toEqual([]);
 });
 

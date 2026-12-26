@@ -138,6 +138,38 @@ def tune(features: dict[str, Array], target: Array, subjects: list[str], seed: i
     )
 
 
+def score_tails(
+    target: Array, groups: list[str], predictions: dict[str, list[Array]]
+) -> dict[str, Any] | None:
+    """Describe held scores by human quartile after fitting, keeping ties together."""
+    lower, upper = np.quantile(target, [0.25, 0.75])
+    if lower >= upper:
+        return None
+    report: dict[str, Any] = {}
+    for name, mask in (("low", target <= lower), ("high", target >= upper)):
+        subjects = len({groups[i] for i in np.flatnonzero(mask)})
+        if subjects < 5:
+            return None
+        actual = target[mask]
+        models = {}
+        for model, repeats in predictions.items():
+            # Equal weight per repeat. Compute absolute errors before averaging.
+            scores = np.clip(np.stack(repeats)[:, mask], 1, 7)
+            errors = scores - actual
+            models[model] = {
+                "prediction_mean": float(scores.mean()),
+                "bias": float(errors.mean()),
+                "mae": float(np.abs(errors).mean()),
+            }
+        report[name] = {
+            "photos": len(actual),
+            "subjects": subjects,
+            "human_mean": float(actual.mean()),
+            "models": models,
+        }
+    return report
+
+
 def evaluate(
     features: dict[str, Array],
     labels_1_to_5: Array,
@@ -173,6 +205,7 @@ def evaluate(
     v1 = v1_raw[order]
     splits: list[list[str]] = []
     results = []
+    held_scores: dict[str, list[Array]] = {"v1": [v1], "v11": [], "v11_blend": []}
     choices: Counter[str] = Counter()
     folds = grouped_folds(groups, FOLDS, seed=SEED, repeats=REPEATS)
     for repeat in range(REPEATS):
@@ -207,6 +240,10 @@ def evaluate(
         # Fixed equal-weight blend, specified before seeing held labels. No
         # blend-weight selection or refitting on the outer validation subjects.
         blend = 0.5 * calibrated["v1_affine"] + 0.5 * outputs
+        held_scores["v11"].append(outputs)
+        held_scores["v11_blend"].append(blend)
+        for name, values in calibrated.items():
+            held_scores.setdefault(name, []).append(values)
         results.append(
             {
                 "v1": quality(np.clip(v1, 1, 7), target),
@@ -261,6 +298,7 @@ def evaluate(
         "blend_weight_calibrated_v1": 0.5,
         "outer_repeat_metrics": results,
         "outer_cv": summary,
+        "human_quartile_tails": score_tails(target, groups, held_scores),
         "outer_recipe_counts": dict(choices),
         "suggested_full_development_recipe": recipe.key(),
         "independent_holdout_evaluated": False,
