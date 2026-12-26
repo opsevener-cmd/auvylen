@@ -305,44 +305,37 @@ test("external import after a stale Owner sign-in: confirm, import 47, replay, a
     ["invalid receipt", route=>route.fulfill({status:200,contentType:"application/json",body:"{\"unexpected\":true}"}), /invalid import receipt/],
   ];
   const importButton = panel.getByRole("button",{name:"Import reviewed portraits"});
-  // Full-size real uploads and replay are covered above. Keep intercepted POSTs
-  // small so the browser does not need to buffer a 6 MB body for every fault.
-  const faultZip = execFileSync("uv", ["run", "python", "-c",
-    "import io,sys,zipfile; b=io.BytesIO(); z=zipfile.ZipFile(b,'w'); z.writestr('manifest.csv','filename,photo_key'); z.close(); sys.stdout.buffer.write(b.getvalue())",
-  ], {cwd:path.resolve(__dirname,"../../..")});
-  await expect(importButton).toBeEnabled({timeout: 30000});
-  await panel.getByLabel("ZIP or JPG portraits").setInputFiles({
-    name:"transport-errors.zip", mimeType:"application/zip", buffer:faultZip,
+  // Keep interception enabled until the last refresh finishes. Removing a
+  // one-shot route while the panel issues its GETs can strand a paused request.
+  const detailPath = `${base}/${study}`;
+  let attempts = 0;
+  await page.route(url => url.pathname === `${detailPath}/external-imports`, async route => {
+    expect(route.request().method()).toBe("POST");
+    const failure = failures[attempts++];
+    if (!failure) {
+      await route.abort();
+      throw new Error("Unexpected extra external import attempt");
+    }
+    await failure[1](route);
   });
-  for (const [scenario, handler, message] of failures) {
+  for (const [index, [scenario, , message]] of failures.entries()) {
     await test.step(scenario, async () => {
-      // The receipt/alert renders before the parent finishes refreshing the study.
-      // Wait for the previous action to unlock before observing this attempt's GET.
       await expect(importButton).toBeEnabled({timeout: 30000});
-      const path = `${base}/${study}`;
-      const intercepted = `${path}/external-imports`;
-      let attempts = 0;
-      await page.route(url => url.pathname === intercepted, async route => {
-        expect(route.request().method()).toBe("POST");
-        attempts++;
-        await handler(route);
-      }, {times:1});
-      // Check the visible failure separately from the refresh. A handled error
-      // must unlock the parent fieldset and leave the persisted counts unchanged.
       const [refreshed] = await Promise.all([
-        page.waitForResponse(response => attempts === 1 &&
-          response.request().method() === "GET" && new URL(response.url()).pathname === path),
+        page.waitForResponse(response => attempts === index + 1 &&
+          response.request().method() === "GET" && new URL(response.url()).pathname === detailPath),
         (async () => {
           await importButton.click();
           await expect(panel.getByRole("alert")).toHaveText(message, {timeout: 15000});
-          expect(attempts).toBe(1);
-          await expect(importButton).toBeEnabled({timeout: 15000});
+          expect(attempts).toBe(index + 1);
         })(),
       ]);
       expect(refreshed.ok()).toBe(true);
       expect(await refreshed.json()).toMatchObject({photo_count: before[0]+47, rating_count: before[1]});
+      await expect(importButton).toBeEnabled();
     });
   }
+  expect(attempts).toBe(failures.length);
   expect(errors).toEqual([]);
 });
 
