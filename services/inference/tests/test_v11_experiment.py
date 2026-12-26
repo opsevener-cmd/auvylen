@@ -34,6 +34,12 @@ def test_nested_comparison_uses_original_scale_and_is_order_stable():
     assert scores["v11"]["pearson"] > 0.98
     assert scores["v11"]["mae"] < 0.1
     assert scores["v11"]["rmse"] < scores["v1"]["rmse"]
+    for name in ("mean_baseline", "median_baseline"):
+        assert set(scores[name]) == {"mae", "rmse"}
+        assert scores["v11"]["mae"] < scores[name]["mae"]
+        assert scores["v11"]["rmse"] < scores[name]["rmse"]
+    assert scores["v11"]["prediction_std"] > scores["v1"]["prediction_std"]
+    assert abs(scores["v11"]["bias"]) < 0.1
     assert run["suggested_full_development_recipe"].startswith("linear_signal/")
     assert run["independent_holdout_evaluated"] is False and run["checkpoint_written"] is False
     order = np.arange(60)[::-1]
