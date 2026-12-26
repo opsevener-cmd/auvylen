@@ -1,0 +1,70 @@
+"""Synthetic mathematical and codec tests; no private study profiles."""
+
+import hashlib
+import unittest
+
+import numpy as np
+from aevyra_inference.v11_candidate import DIMENSION, fit, load, pack
+from aevyra_inference.v11_experiment import calibrate_v1, forecast
+
+
+def fixture():
+    rng = np.random.default_rng(72)
+    features = rng.normal(size=(60, DIMENSION))
+    features /= np.linalg.norm(features, axis=1, keepdims=True)
+    labels = np.linspace(1, 5, 60)
+    raw = 0.6 * labels + rng.normal(0, 0.1, 60)
+    digests = [hashlib.sha256(str(i).encode()).hexdigest() for i in range(60)]
+    held = rng.normal(size=(4, DIMENSION))
+    held /= np.linalg.norm(held, axis=1, keepdims=True)
+    return features, labels, raw, digests, held, np.asarray([1.2, 3.4, 2.6, 4.5])
+
+
+class CandidateTests(unittest.TestCase):
+    def test_frozen_recipe_matches_reviewed_experiment(self):
+        x, labels, raw, digests, held, held_raw = fixture()
+        candidate = fit(x, labels, raw, digests)
+        target = 1 + 1.5 * (labels - 1)
+        old = calibrate_v1(raw, target, held_raw)["v1_affine"]
+        new = forecast(x, target, held, 1.0, (0.1,))[:, 0]
+        np.testing.assert_allclose(candidate.predict_raw(held, held_raw), 0.5 * (old + new))
+        np.testing.assert_allclose(
+            candidate.predict(held, held_raw), np.clip(0.5 * (old + new), 1, 7)
+        )
+
+    def test_canonical_order_round_trip_and_tamper(self):
+        x, labels, raw, digests, held, held_raw = fixture()
+        candidate = fit(x, labels, raw, digests)
+        blob = pack(candidate)
+        pin = hashlib.sha256(blob).hexdigest()
+        restored = load(blob, pin)
+        np.testing.assert_array_equal(
+            restored.predict(held, held_raw), candidate.predict(held, held_raw)
+        )
+        self.assertFalse(restored.support.flags.writeable)
+        result = fit(x[::-1], labels[::-1], raw[::-1], digests[::-1])
+        self.assertEqual(pack(result), blob)
+        with self.assertRaises(ValueError):
+            load(blob[:-1], pin)
+        mutated = blob[:-1] + bytes([blob[-1] ^ 1])
+        with self.assertRaises(ValueError):
+            load(mutated, pin)
+        with self.assertRaises(ValueError):
+            load(blob, "0" * 64)
+
+    def test_invalid_material_is_rejected(self):
+        x, labels, raw, digests, held, held_raw = fixture()
+        with self.assertRaises(ValueError):
+            fit(x * 2, labels, raw, digests)
+        with self.assertRaises(ValueError):
+            fit(x, labels + 3, raw, digests)
+        with self.assertRaises(ValueError):
+            fit(x, labels, raw, [digests[0]] * len(digests))
+        with self.assertRaises(ValueError):
+            fit(x, labels, np.full(len(raw), np.nan), digests)
+        with self.assertRaises(ValueError):
+            fit(x, labels, raw, digests).predict(held, held_raw[:-1])
+
+
+if __name__ == "__main__":
+    unittest.main()
