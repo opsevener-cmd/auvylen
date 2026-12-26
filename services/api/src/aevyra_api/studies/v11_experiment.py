@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -34,6 +35,8 @@ from aevyra_api.studies.migration_preflight import (
     find_study,
     reviewed_manifest,
 )
+from aevyra_api.studies.v11_seal import MAX_GRANT_BYTES
+from aevyra_api.studies.v11_seal_operator import prepare_sealer
 
 
 def validate_reviews(review: PrivateReview, alternate: PrivateReview | None) -> None:
@@ -57,12 +60,15 @@ def run(
     alternate: PrivateReview | None,
     *,
     candidate_preview: bool = False,
+    seal_candidate: Callable[[bytes], str] | None = None,
 ) -> dict[str, object]:
     if not settings.research_mode or settings.public_pilot or not settings.study_collection_enabled:
         raise ValueError("Private study research is unavailable")
     if STUDY_RATING_MAX != 5:
         raise ValueError("V1.1 experiment requires the original 1–5 human rating scale")
     validate_reviews(review, alternate)
+    if seal_candidate is not None and not candidate_preview:
+        raise ValueError("Candidate sealing requires the fixed recipe")
     if candidate_preview and alternate is not None:
         raise ValueError("The fixed V1.1 candidate uses only the reviewed CLIP encoder")
     if (
@@ -132,8 +138,10 @@ def run(
             encoded = v11_candidate.pack(candidate)
             pin = hashlib.sha256(encoded).hexdigest()
             v11_candidate.load(encoded, pin)
+            check()
+            seal = seal_candidate(encoded) if seal_candidate is not None else None
             result = {
-                "protocol": "v11-candidate-preview-v1",
+                "protocol": "v11-candidate-sealed-v1" if seal else "v11-candidate-preview-v1",
                 "candidate_version": v11_candidate.VERSION,
                 "fixed_recipe": v11_candidate.RECIPE,
                 "candidate_sha256": pin,
@@ -143,12 +151,14 @@ def run(
                 "subjects": len(set(material.subjects)),
                 "human_scale": [1, 5],
                 "product_scale": [1, 7],
-                "candidate_persisted": False,
-                "checkpoint_written": False,
+                "candidate_persisted": seal is not None,
+                "checkpoint_written": seal is not None,
                 "independent_holdout_evaluated": False,
                 "v1_training_overlap_verified_absent": False,
                 "release_eligible": False,
             }
+            if seal is not None:
+                result["candidate_seal_sha256"] = seal
         else:
             result = evaluate(
                 features,
@@ -158,7 +168,8 @@ def run(
                 material.digests,
                 check_live=check,
             )
-        check()
+        if seal_candidate is None:
+            check()
         return {
             **result,
             "checked_encoders": sorted(features),
@@ -178,14 +189,21 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--review-sha256", required=True)
     parser.add_argument("--candidate-preview", action="store_true")
+    parser.add_argument("--storage-grant", type=Path)
+    parser.add_argument("--storage-grant-sha256")
     parser.add_argument("--dinov2-review", type=Path)
     parser.add_argument("--dinov2-review-sha256")
     args = parser.parse_args()
     if bool(args.dinov2_review) != bool(args.dinov2_review_sha256):
         parser.error("Use both the alternate review path and its trusted digest")
+    if bool(args.storage_grant) != bool(args.storage_grant_sha256):
+        parser.error("Use both the private storage grant path and its trusted digest")
+    if args.storage_grant is not None and (not args.candidate_preview or args.dinov2_review):
+        parser.error("Private candidate sealing requires the fixed CLIP-only preview")
     engine = None
     try:
-        review = reviewed_manifest(sys.stdin.buffer.read(MAX_REVIEW_BYTES + 1), args.review_sha256)
+        review_raw = sys.stdin.buffer.read(MAX_REVIEW_BYTES + 1)
+        review = reviewed_manifest(review_raw, args.review_sha256)
         alternate = None
         if args.dinov2_review is not None:
             with args.dinov2_review.open("rb") as source:
@@ -193,13 +211,32 @@ def main() -> int:
                     source.read(MAX_REVIEW_BYTES + 1), args.dinov2_review_sha256
                 )
         engine = build_engine(settings := Settings())
-        report = run(engine, settings, review, alternate, candidate_preview=args.candidate_preview)
+        seal_candidate = None
+        if args.storage_grant is not None:
+            with args.storage_grant.open("rb") as source:
+                grant_raw = source.read(MAX_GRANT_BYTES + 1)
+            seal_candidate = prepare_sealer(
+                engine, settings, review_raw, grant_raw, args.storage_grant_sha256
+            )
+        report = run(
+            engine,
+            settings,
+            review,
+            alternate,
+            candidate_preview=args.candidate_preview,
+            seal_candidate=seal_candidate,
+        )
         print(
             json.dumps(
                 {
                     **report,
                     "review_sha256": args.review_sha256,
                     "dinov2_review_sha256": args.dinov2_review_sha256,
+                    **(
+                        {"storage_grant_sha256": args.storage_grant_sha256}
+                        if args.storage_grant_sha256 is not None
+                        else {}
+                    ),
                 },
                 allow_nan=False,
                 sort_keys=True,
@@ -224,3 +261,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
