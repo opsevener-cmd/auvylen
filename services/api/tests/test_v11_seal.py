@@ -10,9 +10,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
-from aevyra_inference import v11_candidate
-
 from aevyra_api.studies import v11_seal as seal
+from aevyra_inference import v11_candidate
 
 
 @unittest.skipUnless(os.name == "posix", "Private seal uses a Linux filesystem")
@@ -86,7 +85,7 @@ class SealTests(unittest.TestCase):
     def test_invalid_pins_and_expiry(self) -> None:
         self.store.purge(check_live=self.live)
         item = self.item()
-        pin = self.store.seal(item, check_live=self.live)
+        self.store.seal(item, check_live=self.live)
         with self.assertRaises(ValueError):
             self.store.open("0" * 64, check_live=self.live)
         future = datetime.now(UTC) + timedelta(minutes=15)
