@@ -480,6 +480,8 @@ def main() -> int:
         elif args.candidate_dir is None or args.historical_v1_inventory is not None:
             raise ValueError("Native plan requires its own candidate directory")
         if args.readiness_only and isinstance(plan, Plan):
+            if args.candidate_dir is None:
+                raise ValueError("Native readiness requires a candidate directory")
             result = readiness(plan, args.candidate_dir, settings, fixture=args.mode == "fixture")
             print(json.dumps(result, sort_keys=True, allow_nan=False))
             return 0
