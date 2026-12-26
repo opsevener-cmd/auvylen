@@ -191,7 +191,13 @@ def evaluate(
             if all(row[metric] is not None for row in rows)
             else None
             for metric in (
-                "pearson", "spearman", "mae", "rmse", "bias", "prediction_mean", "prediction_std"
+                "pearson",
+                "spearman",
+                "mae",
+                "rmse",
+                "bias",
+                "prediction_mean",
+                "prediction_std",
             )
         }
     for name in ("mean_baseline", "median_baseline"):
