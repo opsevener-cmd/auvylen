@@ -51,6 +51,7 @@ def test_withdrawal_fences_results_and_clears_payloads(tmp_path, monkeypatch):
         audit.score_material(data, tmp_path, check_live=live)
     assert not data.payloads
 
+
 def test_engine_policy_runs_before_data_access(monkeypatch):
     settings = SimpleNamespace(
         research_mode=True, public_pilot=False, study_collection_enabled=True
