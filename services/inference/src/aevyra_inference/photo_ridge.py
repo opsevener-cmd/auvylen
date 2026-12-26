@@ -70,9 +70,10 @@ def clamp(raw: float) -> float:
     return min(7.0, max(1.0, raw))
 
 
-class PhotoRidge:
+class ClipVision:
+    """Verified CLIP encoder without reading a rating head."""
+
     def __init__(self, root: Path) -> None:
-        self.head = Ridge.load(root / HEAD)
         path = root / VISION
         with path.open("rb") as source:
             if hashlib.file_digest(source, "sha256").hexdigest() != VISION_SHA256:
@@ -90,6 +91,12 @@ class PhotoRidge:
         if output.shape != (1, 512) or not output.any():
             raise ValueError("Invalid image embedding")
         return np.asarray(output[0], dtype=np.float64)
+
+
+class PhotoRidge(ClipVision):
+    def __init__(self, root: Path) -> None:
+        self.head = Ridge.load(root / HEAD)
+        super().__init__(root)
 
     def predict(self, payload: bytes) -> float:
         return self.head.predict(self.embedding(payload))
