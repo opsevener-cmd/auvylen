@@ -17,6 +17,32 @@ CLIP is the first candidate encoder. DINOv2 can compete only after a separate ap
 
 Report Pearson, tie-aware Spearman, MAE and RMSE for the pinned V1 and the selected V1.1 procedure over the same pooled held predictions in each repeat. Both headline outputs are clipped to the 1–7 product scale. Compare MAE and RMSE to the training-fold human mean and median; these constants do not predict within-fold rank, so no correlation is reported for them. The V1 and V1.1 reports include prediction mean, standard deviation and signed bias to detect compression and systematic under-scoring. Raw Spearman is reported separately to expose ties from clipping. The original V1 may have been exposed to some Test1 subjects, so this comparison is development evidence with unknown historical overlap. The suggested full-development recipe is derived separately and carries no additional performance estimate.
 
+## Calibration and blending control (protocol v2)
+
+Re-use the identical outer subject folds from the original development
+comparison. Fit three monotone transformations of the pinned V1 raw score on
+each outer training partition only, before scoring its held subjects:
+
+- `v1_offset`: match the human training mean with a constant offset.
+- `v1_affine`: nonnegative least-squares slope with an intercept, preventing
+  a reversal of the original ranking. Zero training variance falls back to
+  the training mean.
+- `v1_spread`: match the human training mean and population standard deviation
+  by a nonnegative affine transformation. This may improve spread at the
+  expense of pointwise error; it is not the least-squares fit.
+- `v11_blend`: a prespecified 50/50 average of the fold-fitted affine V1 and
+  new V1.1 head raw predictions, clipped once to 1–7. No held-label tuning
+  of blend weight is performed.
+
+The original ranking-first nested V1.1 head search is unchanged. All four
+controls are evaluated on identical held subjects, with the same aggregate
+metrics as V1 and V1.1. Within a single fit a positive affine transform
+preserves order; clipping, a zero slope, or pooling predictions from different
+folds can change measured ranks. This is a development follow-up, not an
+independent test or release decision. No prediction or calibration
+coefficient is persisted. Compare controls with the pinned V1 and trained
+candidate before selecting which recipe to freeze for independent validation.
+
 ## Run in the authorized private research environment
 
 Use the existing [Test1 authorization procedure](phase7a/legacy-study-reuse.md) with the exact review scope for V1 evaluation and V1.1 development. If comparing DINOv2, provide its own pinned review covering the same portrait, rater and vote roster. Both reviews must be current. Keep references, images, individual votes and weights in the authorized environment. The runner checks live eligibility before reads, between extraction batches, at each outer fold and before it returns aggregate results. It verifies the V1 head and graph pins without enabling serving.
