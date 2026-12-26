@@ -242,6 +242,27 @@ Never begin real holdout recruitment on the strength of storage or code
 compatibility alone. The actual historical V1 inventory, separate custody,
 independent validation and release review remain open.
 
+## Private single-photo compatibility check
+
+After a G125 seal, run this separately in the reviewed one-off research image
+with access to the same private volume and live development database:
+
+```sh
+python -m aevyra_api.studies.v11_probe \
+  --seal-sha256 "$PRIVATE_SEAL_SHA256" --candidate-sha256 "$G125_PREVIEW_SHA256"
+```
+
+The first pin identifies the envelope. The second identifies the fitted bytes.
+Use the operator's recorded values. The command checks the private research
+policy, worker lease, active review and candidate version. It compares the
+single-photo predictor and paired implementation on three generated PNGs,
+with a final live check before returning aggregate status. No user photo,
+holdout, Gemini call, plan, claim or new checkpoint is involved. This tests
+numerical compatibility only. It does not establish accuracy or authorize
+serving. Keep the private candidate outside the public model registry.
+Production requires a separately reviewed deployment artifact and release
+path. Do not point a consumer switch at the research volume.
+
 ## Paired sealed holdout evaluation (V1 and V1.1)
 
 The new `auvylen-v11-holdout-comparison-v1` private plan shares the existing

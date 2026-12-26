@@ -3,10 +3,12 @@
 import hashlib
 import unittest
 from dataclasses import replace
+from unittest.mock import Mock
 
 import numpy as np
 from aevyra_inference.v11_candidate import DIMENSION, fit, load, pack
 from aevyra_inference.v11_experiment import calibrate_v1, forecast
+from aevyra_inference.v11_predictor import GainPredictor
 
 
 def fixture():
@@ -73,6 +75,31 @@ class CandidateTests(unittest.TestCase):
         expected = center + 1.25 * (legacy.predict_raw(held, held_raw) - center)
         np.testing.assert_allclose(restored.predict_raw(held, held_raw), expected)
         np.testing.assert_allclose(restored.predict(held, held_raw), np.clip(expected, 1, 7))
+
+    def test_single_photo_raw_parity_and_live_checks(self):
+        x, labels, raw, digests, held, held_raw = fixture()
+        original = fit(x, labels, raw, digests)
+        candidate = replace(original, gain_125=True)
+        held_raw[[0, -1]] = [-20, 20]
+        expected = candidate.predict_raw(held, held_raw)
+        self.assertLess(expected[0], 1)
+        self.assertGreater(expected[-1], 7)
+        embed = Mock(side_effect=list(held * 3))
+        head = Mock(side_effect=list(held_raw))
+        live = Mock()
+        predictor = GainPredictor(embed, head, candidate, live)
+        actual = [predictor.predict(b"generated") for _ in held]
+        np.testing.assert_allclose(actual, expected)
+        self.assertEqual(embed.call_count, len(held))
+        self.assertEqual(live.call_count, 2 * len(held))
+        np.testing.assert_array_equal(head.call_args_list[0].args[0], held[0] * 3)
+        with self.assertRaisesRegex(ValueError, "G125"):
+            replace(predictor, candidate=original).predict(b"generated")
+        with self.assertRaisesRegex(ValueError, "embedding"):
+            replace(predictor, embedding=lambda _: np.zeros(DIMENSION)).predict(b"generated")
+        revoked = Mock(side_effect=[None, ValueError("expired")])
+        with self.assertRaisesRegex(ValueError, "expired"):
+            GainPredictor(lambda _: held[0], lambda _: 3, candidate, revoked).predict(b"generated")
 
     def test_invalid_material_is_rejected(self):
         x, labels, raw, digests, held, held_raw = fixture()
