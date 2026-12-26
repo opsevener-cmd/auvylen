@@ -121,7 +121,7 @@ requires the current candidate digest from a preview; a different numerical
 runtime or changed input which produces a different digest is refused.
 The envelope binds the two pinned reviews and exact candidate bytes. Its
 separate SHA-256 is the future custody commitment. It is not a public/native
-checkpoint and is not yet accepted by the sealed holdout evaluator.
+checkpoint; the paired holdout protocol below accepts only this exact private seal.
 
 The slot is a sibling of the existing model and upload directories on the
 production private volume (default `/var/lib/auvylen/v11-private-candidate`).
@@ -188,12 +188,92 @@ candidate. For an offline permission withdrawal or early cleanup:
 rdc run --rm --no-deps -T api python -m aevyra_api.studies.v11_seal_operator --revoke
 ```
 
-Never begin real holdout recruitment on the strength of this storage change.
-Independent evaluator compatibility, separate custody, evidence of no V1
-training-subject overlap, independent validation and release review remain
-open.
+Never begin real holdout recruitment on the strength of storage or code
+compatibility alone. The actual historical V1 inventory, separate custody,
+independent validation and release review remain open.
+
+## Paired sealed holdout evaluation (V1 and V1.1)
+
+The new `auvylen-v11-holdout-comparison-v1` private plan shares the existing
+custodian preregistration, seal validation, approval, preflight, one-shot claim
+and private audit flow. The original 1–5 native DINOv2 protocol remains intact.
+The paired path computes both scores on the same normalized CLIP embedding per
+portrait: the exact old V1 head with its original clip, and the fixed 50/50
+candidate clipped once after blending. The mean of the original 1–5 primary
+ratings is mapped to 1–7 as `1 + 1.5 × (mean − 1)`. Report paired MAE, RMSE,
+Spearman, Pearson, bias, prediction mean/standard deviation, subject-macro MAE,
+and delta in MAE and Spearman; both baselines use the same fixed development
+means/medians on the product scale. The comparison does not tune parameters or
+materialize holdout weights, labels, or per-photo predictions.
+
+**Real use remains blocked until the historical V1 training evidence is
+recovered.** The original trainer, training manifest and subject roster are not
+in this checkout. Do not substitute the present Test1 inventory for the old V1
+inventory. An independently reviewed private historical inventory JSON, format
+`auvylen-v1-training-inventory-review-v1`, contains:
+
+- The exact `v1_head_sha256` and `v1_vision_sha256` of the pinned product scorer.
+- `original_training_manifest_sha256` and `subject_roster_sha256` for the actual
+  recovered records. The custodian must inspect the underlying records.
+- The unique `photo_fingerprints` of the complete training inventory (all known
+  normalized pixel, stored byte and decoded-image digests), an actual
+  `inventory_review_reference`, and `complete_training_inventory_reviewed: true`.
+  The latter is a human assertion, not code-verified permission or completeness.
+
+The custodian must compare both training subject rosters to potential holdout
+subjects under an agreed private, stable identity rule, including people who
+never had development accounts. Exact byte/pixel/decoded digest checks cannot
+prove different photos depict different people. The result explicitly marks
+subject identity overlap as not verified by code. No other score or model is
+used to infer a person's identity.
+
+The pinned `V11Plan` schema in `v11_holdout.py` uses the holdout study ID,
+exact private seal SHA as `candidate_manifest_sha256`, reviewed Test1 roster
+SHA as `development_collection_sha256`, fixed encoder and candidate version,
+training-only mean and median on the original 1–5 human scale, complete unique
+Test1 development photo fingerprints (normalized pixel, stored byte and
+redecoded digest), actual development review reference, exact historical
+inventory file SHA as `v1_inventory_sha256`, the reviewed historical
+`v1_photo_fingerprints` and real `v1_subject_overlap_review_reference`. The
+adapter independently checks the selected Test1 bytes, fingerprints and
+training-only constants, verifies the complete declared historical list against
+its pinned review, and reloads the private candidate against live source
+eligibility and the storage lease before/after each batch. It rejects candidate
+expiry before the custody approval deadline or candidate creation after plan
+registration. Both source inventories participate in the exact duplicate checks.
+Keep the plan, roster, and inventory files private; do not paste them into chat
+or commit them. Use the real records, not generated placeholders.
+
+After the real review and storage prerequisites, the operator uses
+the existing one-off CLI with the pinned plan on stdin and the historical
+inventory mounted read-only. The new plan does not take a candidate directory;
+it reads the private V1.1 slot. For technical readiness before custody approval:
+
+```sh
+python -m aevyra_api.studies.holdout_evaluation \
+  --mode real --plan-sha256 "$PLAN_SHA256" \
+  --historical-v1-inventory "$PRIVATE_V1_INVENTORY" --readiness-only < "$PRIVATE_PLAN"
+```
+
+Readiness validates the development source and actual sealed private weights
+and runs both scorers on a generated image, not a holdout record. It may use the
+existing development database, unlike the native fixture readiness path. The
+holdout contents remain untouched. After the exact plan is preregistered before
+the first upload and a separate custodian has sealed and approved the actual
+holdout, use the same invocation with `--seal-sha256 "$SEAL_SHA256"` and
+`--preflight-only` in place of `--readiness-only`. Only remove the preflight flag
+for the single approved evaluation. Real evaluation still requires the existing
+real-holdout gate and separate review. A candidate revocation or expiry after
+claim suppresses the returned result; the attempt cannot be repeated. Source
+checks and the holdout audit are separate operations; an aggregate already
+recorded before a concurrent withdrawal is not a recallable result.
+
+**Testing:** the isolated fixture tests inject a generated mathematical V1.1
+candidate and deterministic fake embeddings into the exact paired executor,
+with a real fixture seal/approval flow. The real adapter does not accept such
+fixtures; it loads pinned CLIP only. No actual V1.1 holdout performance is
+established, and all consumer/release flags remain false.
 
 ## Independent release validation
 
-Keep an independent custodian-held cohort outside Test1 and all development runs. Before any release evaluation, clear overlap with documented V1 and V1.1 training subjects, collect separate authorization, freeze the winning recipe and exact fitted artifact, and preregister the two models, scoring scale and metrics before the holdout opens. Block release if training overlap cannot be ruled out. The existing sealed evaluator is tied to its own candidate format and scale. It requires a separately reviewed compatibility change before it can evaluate these two product scorers on the same valid seal. This development runner cannot open or consume that holdout and grants no release clearance.
-
+Keep an independent custodian-held cohort outside Test1 and all development runs. Before any release evaluation, clear overlap with documented V1 and V1.1 training subjects, collect separate authorization, freeze the winning recipe and exact fitted artifact, and preregister the two models, scoring scale and metrics before the holdout opens. Block release if training overlap cannot be ruled out. The paired evaluator above supports the exact private V1.1 seal and the pinned V1 scorer, but requires the actual historical training inventory and independent custody. The development runner cannot open or consume that holdout and grants no release clearance.
