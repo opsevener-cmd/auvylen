@@ -43,3 +43,31 @@ def test_wrong_review_refused_before_any_dataset_access(monkeypatch):
         experiment.run(database, settings, review, None)
     assert database.mock_calls == []
     live_check.assert_not_called()
+
+
+def test_candidate_preview_rejects_alternate_before_data_access(monkeypatch):
+    database = Mock()
+    live_check = Mock()
+    monkeypatch.setattr(experiment, "live_check", live_check)
+    settings = SimpleNamespace(
+        research_mode=True, public_pilot=False, study_collection_enabled=True
+    )
+    clip = dict(
+        experiment_encoder=VERSION,
+        encoder_review_reference="synthetic-clip",
+        source_id="fixture",
+        source_revision=2,
+        portraits=("p1",),
+        raters=("r1",),
+    )
+    alternate = {**clip, "experiment_encoder": DINOV2, "encoder_review_reference": "synthetic-alt"}
+    with pytest.raises(ValueError, match="only the reviewed CLIP encoder"):
+        experiment.run(
+            database,
+            settings,
+            SimpleNamespace(**clip),
+            SimpleNamespace(**alternate),
+            candidate_preview=True,
+        )
+    assert database.mock_calls == []
+    live_check.assert_not_called()
