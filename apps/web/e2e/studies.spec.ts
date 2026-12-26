@@ -311,12 +311,17 @@ test("external import after a stale Owner sign-in: confirm, import 47, replay, a
       // Wait for the previous action to unlock before observing this attempt's GET.
       await expect(importButton).toBeEnabled({timeout: 30000});
       await page.route("**/external-imports", handler, {times:1});
-      const [refreshed] = await Promise.all([
+      // The previous alert scrolls into view and takes focus. Activate the enabled
+      // button by keyboard so a moving viewport cannot redirect a pointer click.
+      const [attempt, refreshed] = await Promise.all([
+        page.waitForRequest(request =>
+          request.method() === "POST" && new URL(request.url()).pathname === `${base}/${study}/external-imports`),
         page.waitForResponse(response =>
           response.request().method() === "GET" && new URL(response.url()).pathname === `${base}/${study}`,
           {timeout: 30000}),
-        importButton.click(),
+        importButton.press("Enter"),
       ]);
+      expect(attempt.isNavigationRequest()).toBe(false);
       expect(refreshed.ok()).toBe(true);
       expect(await refreshed.json()).toMatchObject({photo_count: before[0]+47, rating_count: before[1]});
       await expect(panel.getByRole("alert")).toHaveText(message);
