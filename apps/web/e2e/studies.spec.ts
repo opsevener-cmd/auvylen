@@ -304,11 +304,24 @@ test("external import after a stale Owner sign-in: confirm, import 47, replay, a
     ["HTTP 500 with request ID", route=>route.fulfill({status:500,headers:{"x-request-id":"fixture-request-1"},body:"{}"}), /HTTP 500, API request ID fixture-request-1/],
     ["invalid receipt", route=>route.fulfill({status:200,contentType:"application/json",body:"{\"unexpected\":true}"}), /invalid import receipt/],
   ];
-  for (const [, handler, message] of failures) {
-    await page.route("**/external-imports", handler, {times:1});
-    await panel.getByRole("button",{name:"Import reviewed portraits"}).click();
-    await expect(panel.getByRole("alert")).toHaveText(message);
-    await expect(panel.getByRole("button",{name:"Import reviewed portraits"})).toBeEnabled();
+  const importButton = panel.getByRole("button",{name:"Import reviewed portraits"});
+  for (const [scenario, handler, message] of failures) {
+    await test.step(scenario, async () => {
+      // The receipt/alert renders before the parent finishes refreshing the study.
+      // Wait for the previous action to unlock before observing this attempt's GET.
+      await expect(importButton).toBeEnabled({timeout: 30000});
+      await page.route("**/external-imports", handler, {times:1});
+      const [refreshed] = await Promise.all([
+        page.waitForResponse(response =>
+          response.request().method() === "GET" && new URL(response.url()).pathname === `${base}/${study}`,
+          {timeout: 30000}),
+        importButton.click(),
+      ]);
+      expect(refreshed.ok()).toBe(true);
+      expect(await refreshed.json()).toMatchObject({photo_count: before[0]+47, rating_count: before[1]});
+      await expect(panel.getByRole("alert")).toHaveText(message);
+      await expect(importButton).toBeEnabled();
+    });
   }
   expect(errors).toEqual([]);
 });
