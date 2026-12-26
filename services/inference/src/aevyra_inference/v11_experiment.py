@@ -65,7 +65,17 @@ def quality(predicted: Array, target: Array) -> dict[str, Any]:
         if len(target) > 1 and np.ptp(target) and np.ptp(predicted)
         else None
     )
+    result["bias"] = float(np.mean(predicted - target))
+    result["prediction_mean"] = float(predicted.mean())
+    result["prediction_std"] = float(predicted.std())
     return result
+
+
+def baseline_quality(predicted: Array, target: Array) -> dict[str, float]:
+    # Fold-specific constants predict no within-fold ranking; do not report a
+    # misleading pooled correlation caused by differences between fold means.
+    error = predicted - target
+    return {"mae": float(np.abs(error).mean()), "rmse": float(np.sqrt(np.mean(error**2)))}
 
 
 def tune(features: dict[str, Array], target: Array, subjects: list[str], seed: int) -> Recipe:
@@ -137,6 +147,8 @@ def evaluate(
     folds = grouped_folds(groups, FOLDS, seed=SEED, repeats=REPEATS)
     for repeat in range(REPEATS):
         outputs = np.full(n, np.nan)
+        mean_baseline = np.full(n, np.nan)
+        median_baseline = np.full(n, np.nan)
         for fold, (train, held) in enumerate(folds[repeat * FOLDS : (repeat + 1) * FOLDS]):
             check_live()
             splits.append([digests[order[i]] for i in held])
@@ -148,6 +160,8 @@ def evaluate(
                 SEED + 1000 + repeat * FOLDS + fold,
             )
             choices[recipe.key()] += 1
+            mean_baseline[held] = target[train].mean()
+            median_baseline[held] = np.median(target[train])
             outputs[held] = forecast(
                 train_x[recipe.encoder],
                 target[train],
@@ -162,6 +176,8 @@ def evaluate(
                 "v1": quality(np.clip(v1, 1, 7), target),
                 "v11": quality(np.clip(outputs, 1, 7), target),
                 "v11_raw_spearman": metrics(outputs, target)["spearman"],
+                "mean_baseline": baseline_quality(mean_baseline, target),
+                "median_baseline": baseline_quality(median_baseline, target),
             }
         )
     check_live()
@@ -174,7 +190,14 @@ def evaluate(
             metric: float(np.mean([row[metric] for row in rows]))
             if all(row[metric] is not None for row in rows)
             else None
-            for metric in ("pearson", "spearman", "mae", "rmse")
+            for metric in (
+                "pearson", "spearman", "mae", "rmse", "bias", "prediction_mean", "prediction_std"
+            )
+        }
+    for name in ("mean_baseline", "median_baseline"):
+        summary[name] = {
+            metric: float(np.mean([repeat[name][metric] for repeat in results]))
+            for metric in ("mae", "rmse")
         }
     return {
         "protocol": PROTOCOL,
