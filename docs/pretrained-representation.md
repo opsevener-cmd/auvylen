@@ -177,7 +177,7 @@ host and backup, not sole storage in an ephemeral workspace.
 
 ## Evaluation and limitations
 
-See [measured results](phase4b-representation-report.md), [synthetic measurements](evaluation/)
+See [measured results](history/phase4b-representation-report.md), [synthetic measurements](evaluation/)
 and the [adult-face evaluation workflow](evaluation/adult-face-workflow.md). The model was
 pretrained for general objects, not faces, identity, age or attractiveness. Lighting,
 background, crop and image quality can dominate; a center crop can cut off a face. There

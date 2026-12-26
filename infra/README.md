@@ -1,5 +1,5 @@
 # Infrastructure
 
-Local dependency definitions live in root `docker-compose.yml` so Compose can load
-the root `.env` without additional flags. This directory is reserved for future
-deployment infrastructure. No production deployment, worker or payment service exists.
+`caddy/` configures the web server that receives all public traffic. `routes.caddy` holds the shared routes and
+upload limits. The Compose files are in the repository root; [the README](../README.md#which-compose-and-env-file)
+says which one to use.

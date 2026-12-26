@@ -15,7 +15,7 @@ photograph, dataset or backup was accessed. Nothing was deployed or merged.
   includes exact CDF-loss gradients, subject-independent train/validation/test splits,
   training-only normalization, Spearman/Pearson correlation, mean and mean-distribution
   baselines, split-conformal calibration and immutable SHA-256-pinned checkpoints. Details:
-  [aesthetic scoring](aesthetic-scoring.md).
+  [aesthetic scoring](../aesthetic-scoring.md).
 - **6B, website integration:** an asynchronous, owner-scoped API on the existing durable
   PostgreSQL job queue and worker. Private images are deleted after scoring. Migration
   `0009` adds the request table. The bilingual `/research/aesthetic` page shows the 1–10 score,
@@ -96,4 +96,4 @@ claimed as delivered.
 No deployment is performed. After review, merging adds migration `0009` (a new table only).
 Back up before running the explicitly authorized migration gate. Leave
 `AESTHETIC_SCORING_ENABLED=false` until a validated checkpoint is pinned, following the
-[operator procedure](aesthetic-scoring.md#operator-procedure-remote-linux-environment-only).
+[operator procedure](../aesthetic-scoring.md#operator-procedure-remote-linux-environment-only).

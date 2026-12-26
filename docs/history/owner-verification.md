@@ -18,7 +18,7 @@ No merge, public deployment, purchase or operation against the user's live Codes
 | Website | `/owner/page.tsx`, `owner-dashboard.tsx`, `owner-api.ts`, proxy allowlist, account/preference components; protected responsive administration, role/free-use indicator, controlled code export |
 | Contracts | Python `accounts.py` / `owner.py`, TypeScript `index.ts`; strict roles and bounded mutation fields |
 | Migrations | Existing `0007_owner_role` (format only), new `0008_owner_administration`, metadata imports; role checks, immutable identity/audit/free-usage guards |
-| Operations | `scripts/codespaces-preview.py` init/rotate/recover commands; [approved same-Codespace rollout](owner-account.md) |
+| Operations | `scripts/codespaces-preview.py` init/rotate/recover commands; [approved same-Codespace rollout](../owner-account.md) |
 | Verification | Owner unit/security tests, real PostgreSQL concurrency/migration/terminal/capacity tests, frontend tests and isolated HTTPS browser/backup tests |
 
 No numerical learning algorithm, pretrained checkpoint, provider plugin, payment integration,
@@ -130,6 +130,6 @@ cap of two has not been capacity-qualified for the preview.
   or payment gateway was introduced. Those capabilities must still be independently installed,
   licensed, implemented and verified. Synthetic model tests imply no real facial accuracy.
 
-Use [Owner initialization and approved deployment instructions](owner-account.md). Keep an
+Use [Owner initialization and approved deployment instructions](../owner-account.md). Keep an
 off-Codespace encrypted backup and its passphrase protected; do not reset volumes or merge
 this branch without review and explicit approval.

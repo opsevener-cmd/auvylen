@@ -1,5 +1,8 @@
 # Auvylen deployment — Phase 2 foundation with Phase 3 accounts
 
+> **For setting up a new server only.** The live server already runs from `/opt/auvylen-b`. To update it, follow
+> [vps-restore.md](vps-restore.md#update-procedure), not this page.
+
 **Production VPS with research data:** restoring a Codespace backup, the private volume,
 the research worker, Owner password management, updates and daily encrypted backups are in
 [vps-restore.md](vps-restore.md).
@@ -277,7 +280,7 @@ VPS address/SSH access, final hostname/DNS control, selected release, and backup
 # Phase 4A cloud extension
 
 For the current worker/private-storage/migration-gate deployment, use
-[Phase 4A cloud instructions](phase4a.md) and [cloud backup/restore](cloud-backups.md).
+[Phase 4A cloud instructions](history/phase4a.md) and [cloud backup/restore](cloud-backups.md).
 The original single-VPS deployment procedure below remains valid for the preserved base
 stack. Production is hosted on a future Ubuntu VPS, never on the user's Windows computer;
 no server is presently provisioned. Do not use the local TLS or tunnel override publicly.

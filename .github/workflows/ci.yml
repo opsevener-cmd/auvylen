@@ -59,7 +59,7 @@ jobs:
           echo "CADDY_BIN=/tmp/caddy" >> "$GITHUB_ENV"
       # Reviewed-weight tests are opt-in: this hosted CPU does not reproduce the
       # pinned ONNX export. Full local --pretrained verification is documented in
-      # docs/phase6-codex-review.md; never accept a different graph to satisfy CI.
+      # docs/history/phase6-codex-review.md; never accept a different graph to satisfy CI.
       # The built Next.js proxy test runs in commercial-browser below.
       - run: uv run pytest --integration --ignore=services/api/tests/test_codespaces_login_proxy.py
       - run: uv run alembic -c services/api/alembic.ini check

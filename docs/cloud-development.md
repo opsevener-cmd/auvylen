@@ -1,5 +1,8 @@
 # Cloud-first development handoff
 
+> **Mostly historical (October 2026).** The repository and the live server now exist, so section 1 is done.
+> To run the code, use [development.md](development.md).
+
 Updated 2026-10-12. This is development preparation, not a public deployment.
 The user's Windows computer is only for editing/review, Codex access and browser access.
 Do not run containers, databases, model downloads, builds or training there. WSL and
@@ -26,7 +29,7 @@ HTTPS URL with your Git credential manager. Never put a token in the URL.
 These are lightweight source-transfer commands, permitted on Windows:
 
 ```powershell
-Set-Location 'C:\Users\ChenC\Documents\ChatGPT\aevyra'
+Set-Location 'C:\path\to\aevyra'
 git status --short
 git log -2 --oneline
 git remote add origin git@github.com:YOUR_ACCOUNT/auvylen.git
@@ -125,8 +128,8 @@ Do not replace PostgreSQL/Redis or report skipped tests as successful checks.
 ## 4. Resume prompt
 
 > Continue Auvylen on codex/phase4b-custom-preferences. First read AGENTS.md,
-> docs/phase4b-master-instruction.md, docs/recovery-cloud-transition.md and
-> docs/phase4a-report.md. Verify that execution is remote Linux and establish the
+> docs/history/phase4b-master-instruction.md, docs/history/recovery-cloud-transition.md and
+> docs/history/phase4a-report.md. Verify that execution is remote Linux and establish the
 > current resource limits, Docker availability and Git baseline. Preserve accounts,
 > Credits, redemption, payment architecture and migrations 0001–0004. Implement
 > Phase 4B in the existing website: private authorized adult-image datasets,
@@ -158,7 +161,7 @@ quotas and retention must be explicit before real ingestion.
 
 ## 6. Verified cloud continuation (2026-10-12)
 
-See [the Phase 4B progress report](phase4b-progress.md) for the fresh cloud verification
+See [the Phase 4B progress report](history/phase4b-progress.md) for the fresh cloud verification
 and first dataset/annotation implementation. The baseline dependency setup, application
 health, regression suites and production builds were executed on managed Linux. The
 repository now includes additive migration `0005_preferences`; always upgrade/check

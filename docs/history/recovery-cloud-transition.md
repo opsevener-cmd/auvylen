@@ -114,7 +114,7 @@ This is not a compiler or runtime failure. Preparation files pass whitespace che
 ## Blocker and next action
 
 No private remote or remote compute environment is configured. Follow
-[cloud-development.md](cloud-development.md): create an empty private repository,
+[cloud-development.md](../cloud-development.md): create an empty private repository,
 review and push the committed branches with authorized Git access, then choose
 **Work in > Cloud** and publish a private environment. Verify remote resources and
 Docker support before continuing. No paid service or public deployment is required

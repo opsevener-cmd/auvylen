@@ -1,12 +1,15 @@
 # Auvylen architecture — Phase 4A
 
+> **Baseline from October 2026.** The service boundaries still apply. Statements that training, real models or
+> a server do not exist yet are out of date: see [the README](../README.md) for the current state.
+
 Phase 4A is the preserved implementation baseline. Phase 4B custom preference learning
 is now authorized for remote development, but its datasets, annotations and genuine
 training/inference are not implemented. See [cloud development](cloud-development.md)
-and [the master instruction](phase4b-master-instruction.md). Do not run resource-intensive
+and [the master instruction](history/phase4b-master-instruction.md). Do not run resource-intensive
 development on the user's Windows computer. No remote host is configured yet.
 
-The current cloud-ready additions and audit are described in [Phase 4A](phase4a.md).
+The current cloud-ready additions and audit are described in [Phase 4A](history/phase4a.md).
 Use the production Compose base plus `docker-compose.cloud.yml`: a migration gate,
 optional CPU worker, private artifacts and PostgreSQL-backed research jobs augment the
 preserved account/Credit/payment application. `/research` is authenticated and explicitly

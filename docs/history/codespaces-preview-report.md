@@ -32,7 +32,7 @@ private lifecycle commands, setup/backup documentation and preview verification 
   command-line secret. Temporary plaintext is removed. Documentation covers safe recovery
   into a fresh unused preview with the original app pepper and new database credential.
 
-See [the exact GitHub opening and operation steps](codespaces-private-preview.md).
+See [the exact GitHub opening and operation steps](../codespaces-private-preview.md).
 
 ## Executed verification in remote Linux
 

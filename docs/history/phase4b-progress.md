@@ -1,11 +1,11 @@
 # Phase 4B cloud verification and first implementation increment
 
-For immediate browser use: [private Codespaces preview](codespaces-private-preview.md).
+For immediate browser use: [private Codespaces preview](../codespaces-private-preview.md).
 
-Current pretrained-extractor milestone: [implementation and licensing](pretrained-representation.md) and [verification report](phase4b-representation-report.md). Historical results below remain unchanged.
+Current pretrained-extractor milestone: [implementation and licensing](../pretrained-representation.md) and [verification report](phase4b-representation-report.md). Historical results below remain unchanged.
 
 Current continuation: [core training report](phase4b-training-report.md) and
-[model workflow](custom-preference-models.md). The text below records the preserved first milestone.
+[model workflow](../custom-preference-models.md). The text below records the preserved first milestone.
 
 Date: 2026-10-12. Scope: master instruction Steps 1–2, plus research lease/cancellation
 prerequisites. **This is not completion of the custom model/training system.**
@@ -227,6 +227,6 @@ a production capacity guarantee.
 
 `codex/owner-god-provisioning` extends PR #1 with persistent Owner identity, centralized
 free-product entitlement, bounded research quotas, administration and audit history.
-See [Owner operations](owner-account.md) and [verification](owner-verification.md).
+See [Owner operations](../owner-account.md) and [verification](owner-verification.md).
 The Phase 4B learning engines and private artifacts are preserved. This branch is not
 automatically merged or deployed into the existing private Codespace.
