@@ -28,6 +28,37 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 uv run python -m aevyra_api.studies.v11
 
 To add DINOv2, supply both `--dinov2-review "$TEST1_DINOV2_REVIEW"` and `--dinov2-review-sha256 "$TEST1_DINOV2_REVIEW_SHA256"`. The aggregate report pins the reviews, exact V1 artifacts, and split. Photos, embeddings, weights and per-image predictions are not written. Give precedence to consent, retention and withdrawal checks if the run is refused.
 
+## VPS execution without a production rollout
+
+After the PR is merged and its CI passes, use the exact reviewed main revision
+in a separate worktree. Build only an API image with a distinct research tag and
+run it as a one-off container on the existing Compose project during low traffic;
+do not change the production env file, current image tag, serving switches, or
+running service containers. This example assumes the owner is in the existing
+VPS checkout and has already configured the approved private roster and its pin:
+
+```sh
+cd /opt/auvylen-b
+git fetch origin main
+REV=$(git rev-parse origin/main)
+WORK=$(mktemp -d /opt/auvylen-v11-research-XXXXXX)
+git worktree add --detach "$WORK" "$REV"
+TAG="research-v11-$(git rev-parse --short "$REV")"
+rdc() {
+  IMAGE_TAG="$TAG" docker compose --env-file /opt/auvylen-b/.env.production \
+    -p auvylen-b -f "$WORK/docker-compose.prod.yml" --profile research "$@"
+}
+rdc build api
+rdc run --rm --no-deps -T api python -m aevyra_api.studies.v11_experiment \
+  --review-sha256 "$TEST1_V1_REVIEW_SHA256" < "$TEST1_V1_REVIEW"
+```
+
+Run the pinned CLIP-only comparison first. Additional encoders require
+separately reviewed scope and memory capacity. Do not run `up` or `down` for
+this research invocation. Report only aggregate result JSON or a safe error
+class. If the one-off container is killed by its resource limit, investigate
+available resources before retrying; do not raise production limits.
+
 ## Independent release validation
 
 Keep an independent custodian-held cohort outside Test1 and all development runs. Before any release evaluation, clear overlap with documented V1 and V1.1 training subjects, collect separate authorization, freeze the winning recipe and exact fitted artifact, and preregister the two models, scoring scale and metrics before the holdout opens. Block release if training overlap cannot be ruled out. The existing sealed evaluator is tied to its own candidate format and scale. It requires a separately reviewed compatibility change before it can evaluate these two product scorers on the same valid seal. This development runner cannot open or consume that holdout and grants no release clearance.
