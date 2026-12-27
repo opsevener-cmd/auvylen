@@ -1,4 +1,4 @@
-"""Private single-slot V1.1 seal with exact pins and a worker cleanup lease.
+"""Private single-slot V1.1 or V1.2 seal with exact pins and a worker cleanup lease.
 
 The caller supplies the actual live source authorization check. No HTTP or
 consumer loading path. This directory is separate from the backed-up models
@@ -17,14 +17,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
-from aevyra_inference import v11_candidate
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+from aevyra_inference import v11_candidate, v12_candidate
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
 
 FORMAT = "auvylen-v11-private-storage-review-v1"
+V12_FORMAT = "auvylen-v12-private-storage-review-v1"
 MAX_GRANT_BYTES = 16 * 1024
 MAX_REVIEW_BYTES = 8 * 1024**2
 MAX_CANDIDATE_BYTES = 2 * 1024**2
 MAGIC = b"AUVYLEN-V11-PRIVATE-SEAL-V1\0"
+V12_MAGIC = b"AUVYLEN-V12-PRIVATE-SEAL-V1\0"
 HEADER = struct.Struct("<QIII")
 MAX_BYTES = len(MAGIC) + HEADER.size + MAX_GRANT_BYTES + MAX_REVIEW_BYTES + MAX_CANDIDATE_BYTES
 FILENAME = "candidate.seal"
@@ -34,14 +36,11 @@ Digest = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
 Reference = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=200)]
 
 
-class StorageGrant(BaseModel):
+class CommonGrant(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    format: Literal["auvylen-v11-private-storage-review-v1"]
     scope: Literal["private_rbf_embeddings_and_review_retention"]
     candidate_sha256: Digest
-    v1_head_sha256: Digest
-    v1_vision_sha256: Digest
     review_sha256: Digest
     source_revision: Annotated[int, Field(strict=True, ge=0)]
     valid_until: AwareDatetime
@@ -50,27 +49,42 @@ class StorageGrant(BaseModel):
     backup_excluded: Literal[True]
 
 
+class StorageGrant(CommonGrant):
+    format: Literal["auvylen-v11-private-storage-review-v1"]
+    v1_head_sha256: Digest
+    v1_vision_sha256: Digest
+
+
+class HumanGrant(CommonGrant):
+    format: Literal["auvylen-v12-private-storage-review-v1"]
+    clip_vision_sha256: Digest
+
+
+Grant = StorageGrant | HumanGrant
+GRANTS: TypeAdapter[Grant] = TypeAdapter(Grant)
+
+
 @dataclass(frozen=True)
 class Sealed:
     raw: bytes
-    grant: StorageGrant
+    grant: Grant
     review: bytes
     candidate: bytes
     created_at: datetime
     sha256: str
 
 
-LiveCheck = Callable[[bytes, StorageGrant], None]
+LiveCheck = Callable[[bytes, Grant], None]
 
 
 def digest(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def parse_grant(raw: bytes, pin: str) -> StorageGrant:
+def parse_grant(raw: bytes, pin: str) -> Grant:
     if not raw or len(raw) > MAX_GRANT_BYTES or digest(raw) != pin:
         raise ValueError("Private storage review pin or size mismatch")
-    grant = StorageGrant.model_validate_json(raw)
+    grant = GRANTS.validate_json(raw)
     for reference in (grant.storage_review_reference, grant.withdrawal_review_reference):
         if (
             any(ord(c) < 32 for c in reference)
@@ -86,7 +100,7 @@ def parse_grant(raw: bytes, pin: str) -> StorageGrant:
 
 def decode(raw: bytes) -> Sealed:
     offset = len(MAGIC) + HEADER.size
-    if not raw.startswith(MAGIC) or not offset <= len(raw) <= MAX_BYTES:
+    if not raw.startswith((MAGIC, V12_MAGIC)) or not offset <= len(raw) <= MAX_BYTES:
         raise ValueError("Invalid private seal header")
     created, grant_size, review_size, candidate_size = HEADER.unpack_from(raw, len(MAGIC))
     if (
@@ -103,7 +117,12 @@ def decode(raw: bytes) -> Sealed:
     candidate = raw[offset + grant_size + review_size :]
     if digest(review) != grant.review_sha256:
         raise ValueError("Private seal roster digest mismatch")
-    v11_candidate.load(candidate, grant.candidate_sha256)
+    if isinstance(grant, HumanGrant) != raw.startswith(V12_MAGIC):
+        raise ValueError("Seal format differs from storage review")
+    if isinstance(grant, HumanGrant):
+        v12_candidate.load(candidate, grant.candidate_sha256)
+    else:
+        v11_candidate.load(candidate, grant.candidate_sha256)
     created_at = datetime.fromtimestamp(created, UTC)
     if created_at >= grant.valid_until:
         raise ValueError("Private seal created outside review lifetime")
@@ -111,18 +130,26 @@ def decode(raw: bytes) -> Sealed:
 
 
 def encode(grant_raw: bytes, grant_pin: str, review: bytes, candidate: bytes) -> Sealed:
-    parse_grant(grant_raw, grant_pin)
+    grant = parse_grant(grant_raw, grant_pin)
+    magic = V12_MAGIC if isinstance(grant, HumanGrant) else MAGIC
     if not 0 < len(review) <= MAX_REVIEW_BYTES or not 0 < len(candidate) <= MAX_CANDIDATE_BYTES:
         raise ValueError("Private seal input exceeds limits")
-    raw = MAGIC + HEADER.pack(int(time.time()), len(grant_raw), len(review), len(candidate))
+    raw = magic + HEADER.pack(int(time.time()), len(grant_raw), len(review), len(candidate))
     return decode(raw + grant_raw + review + candidate)
 
 
 class Store:
     """One immutable slot on a trusted Linux private volume, mode 0700/0600."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, human_only: bool = False) -> None:
         self.root = root
+        self.human_only = human_only
+
+    def _decode(self, raw: bytes) -> Sealed:
+        item = decode(raw)
+        if isinstance(item.grant, HumanGrant) != self.human_only:
+            raise ValueError("Candidate belongs in a different private directory")
+        return item
 
     @contextmanager
     def _locked(self) -> Iterator[int]:
@@ -199,14 +226,14 @@ class Store:
 
     def seal(self, item: Sealed, *, check_live: LiveCheck) -> str:
         # Reparse even caller-created dataclasses; never trust an unchecked item.
-        item = decode(item.raw)
+        item = self._decode(item.raw)
         with self._locked() as fd:
             self._require_worker(fd)
             check_live(item.review, item.grant)
             self._write(fd, FILENAME, item.raw)
             try:
                 # Read back the exact bytes before returning the immutable pin.
-                saved = decode(self._read(fd, FILENAME, MAX_BYTES)[0])
+                saved = self._decode(self._read(fd, FILENAME, MAX_BYTES)[0])
                 if saved.sha256 != item.sha256:
                     raise ValueError("Saved private candidate differs from the approved seal")
                 check_live(saved.review, saved.grant)
@@ -221,7 +248,7 @@ class Store:
     def open(self, pin: str, *, check_live: LiveCheck) -> Sealed:
         with self._locked() as fd:
             self._require_worker(fd)
-            item = decode(self._read(fd, FILENAME, MAX_BYTES)[0])
+            item = self._decode(self._read(fd, FILENAME, MAX_BYTES)[0])
             if item.sha256 != pin:
                 raise ValueError("Private seal pin mismatch")
             check_live(item.review, item.grant)
@@ -246,7 +273,7 @@ class Store:
                 deleted = self._delete(fd, FILENAME)
             else:
                 try:
-                    item = decode(raw)
+                    item = self._decode(raw)
                     check_live(item.review, item.grant)
                 except ValueError:
                     deleted = self._delete(fd, FILENAME)

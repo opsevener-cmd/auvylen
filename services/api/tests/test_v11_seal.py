@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import numpy as np
 from aevyra_api.studies import v11_seal as seal
-from aevyra_inference import v11_candidate
+from aevyra_inference import v11_candidate, v12_candidate
 
 
 @unittest.skipUnless(os.name == "posix", "Private seal uses a Linux filesystem")
@@ -48,13 +48,40 @@ class SealTests(unittest.TestCase):
         }
         self.valid = True
 
-    def live(self, review: bytes, grant: seal.StorageGrant) -> None:
+    def live(self, review: bytes, grant: seal.Grant) -> None:
         if not self.valid or review != self.review or grant.source_revision != 1:
             raise ValueError("fixture source revoked")
 
     def item(self) -> seal.Sealed:
         raw = json.dumps(self.grant).encode()
         return seal.encode(raw, seal.digest(raw), self.review, self.candidate)
+
+    def test_human_seal_isolated_and_revocable(self) -> None:
+        x = np.random.default_rng(72).normal(size=(60, 512))
+        x /= np.linalg.norm(x, axis=1, keepdims=True)
+        human = v12_candidate.fit(x, np.linspace(1, 5, 60), [f"{i:064x}" for i in range(60)])
+        self.grant["format"] = seal.V12_FORMAT
+        self.grant["clip_vision_sha256"] = self.grant.pop("v1_vision_sha256")
+        del self.grant["v1_head_sha256"]
+        with self.assertRaises(ValueError):
+            self.item()  # A legacy head under a new grant.
+        self.candidate = v12_candidate.pack(human)
+        self.grant["candidate_sha256"] = seal.digest(self.candidate)
+        item = self.item()
+        self.store.purge(check_live=self.live)
+        with self.assertRaises(ValueError):
+            self.store.seal(item, check_live=self.live)
+        root = self.root / "human"
+        root.mkdir(mode=0o700)
+        store = seal.Store(root, human_only=True)
+        with self.assertRaises(ValueError):
+            store.seal(item, check_live=self.live)
+        store.purge(check_live=self.live)
+        pin = store.seal(item, check_live=self.live)
+        self.assertEqual(store.open(pin, check_live=self.live).candidate, self.candidate)
+        self.valid = False
+        self.assertTrue(store.purge(check_live=self.live))
+        self.assertFalse((root / seal.FILENAME).exists())
 
     def test_seal_requires_worker_and_refuses_overwrite(self) -> None:
         item = self.item()

@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 from aevyra_contracts import EngineMetadata
 from aevyra_contracts.studies import STUDY_RATING_MAX
-from aevyra_inference import v11_candidate, v12_experiment
+from aevyra_inference import v11_candidate, v12_candidate, v12_experiment
 from aevyra_inference.engine import EngineRegistry
 from aevyra_inference.extractors import DINOV2, create_extractor
 from aevyra_inference.photo_ridge import (
@@ -67,6 +67,7 @@ def run(
     alternate: PrivateReview | None,
     *,
     human_only: bool = False,
+    v12_preview: bool = False,
     candidate_preview: bool = False,
     gain_125: bool = False,
     seal_candidate: Callable[[bytes], str] | None = None,
@@ -75,10 +76,14 @@ def run(
         raise ValueError("Private study research is unavailable")
     if STUDY_RATING_MAX != 5:
         raise ValueError("V1.1 experiment requires the original 1–5 human rating scale")
-    if human_only and (candidate_preview or gain_125 or seal_candidate is not None):
+    if v12_preview:
+        if human_only or candidate_preview or gain_125 or alternate is not None:
+            raise ValueError("V1.2 preview uses only the fixed human CLIP G125 recipe")
+        human_only = True
+    elif human_only and (candidate_preview or gain_125 or seal_candidate is not None):
         raise ValueError("Human-only evaluation cannot preview or seal a V1.1 model")
     validate_reviews(review, alternate)
-    if (gain_125 or seal_candidate is not None) and not candidate_preview:
+    if (gain_125 or seal_candidate is not None) and not (candidate_preview or v12_preview):
         raise ValueError("Candidate gain and sealing require the fixed recipe")
     if candidate_preview and alternate is not None:
         raise ValueError("The fixed V1.1 candidate uses only the reviewed CLIP encoder")
@@ -150,7 +155,33 @@ def run(
         material.payloads.clear()
         raw_v1 = np.asarray(v1, dtype=np.float64)
         result: dict[str, object]
-        if human_only:
+        if v12_preview:
+            head = v12_candidate.fit(features[encoder], material.labels, material.digests)
+            encoded = v12_candidate.pack(head)
+            pin = hashlib.sha256(encoded).hexdigest()
+            v12_candidate.load(encoded, pin)
+            check()
+            seal = seal_candidate(encoded) if seal_candidate is not None else None
+            result = {
+                "protocol": "v12-candidate-sealed-v1" if seal else "v12-candidate-preview-v1",
+                "candidate_version": v12_candidate.VERSION,
+                "score_gain": v12_candidate.GAIN,
+                "fixed_recipe": v12_candidate.RECIPE,
+                "legacy_head_used": False,
+                "candidate_sha256": pin,
+                "candidate_bytes": len(encoded),
+                "photos": len(material.digests),
+                "subjects": len(set(material.subjects)),
+                "human_scale": [1, 5],
+                "product_scale": [1, 7],
+                "candidate_persisted": seal is not None,
+                "checkpoint_written": seal is not None,
+                "independent_holdout_evaluated": False,
+                "release_eligible": False,
+            }
+            if seal is not None:
+                result["candidate_seal_sha256"] = seal
+        elif human_only:
             result = v12_experiment.evaluate(
                 features, material.labels, material.subjects, material.digests, check_live=check
             )
@@ -218,6 +249,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--review-sha256", required=True)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--v12-preview", action="store_true")
     mode.add_argument("--human-only", action="store_true")
     mode.add_argument("--candidate-preview", action="store_true")
     parser.add_argument("--gain-125", action="store_true")
@@ -232,7 +264,11 @@ def main() -> int:
         parser.error("Use both the alternate review path and its trusted digest")
     if bool(args.storage_grant) != bool(args.storage_grant_sha256):
         parser.error("Use both the private storage grant path and its trusted digest")
-    if args.storage_grant is not None and (not args.candidate_preview or args.dinov2_review):
+    if args.v12_preview and args.dinov2_review:
+        parser.error("V1.2 preview requires CLIP only")
+    if args.storage_grant is not None and (
+        not (args.candidate_preview or args.v12_preview) or args.dinov2_review
+    ):
         parser.error("Private candidate sealing requires the fixed CLIP-only preview")
     engine = None
     try:
@@ -250,7 +286,12 @@ def main() -> int:
             with args.storage_grant.open("rb") as source:
                 grant_raw = source.read(MAX_GRANT_BYTES + 1)
             seal_candidate = prepare_sealer(
-                engine, settings, review_raw, grant_raw, args.storage_grant_sha256
+                engine,
+                settings,
+                review_raw,
+                grant_raw,
+                args.storage_grant_sha256,
+                human_only=args.v12_preview,
             )
         report = run(
             engine,
@@ -258,6 +299,7 @@ def main() -> int:
             review,
             alternate,
             human_only=args.human_only,
+            v12_preview=args.v12_preview,
             candidate_preview=args.candidate_preview,
             gain_125=args.gain_125,
             seal_candidate=seal_candidate,
