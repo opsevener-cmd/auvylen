@@ -282,7 +282,8 @@ class World:
 
     @property
     def path(self):
-        return self.store.root / seal.FILENAME
+        retained = self.store.root / seal.RETAINED
+        return retained if retained.exists() else self.store.root / seal.FILENAME
 
     def assert_ended(self, pin, reason):
         """Access stops at once; the next automated cleanup deletes and records it."""
@@ -405,13 +406,16 @@ def test_operator_revocation_is_durable_even_for_restored_bytes(world, monkeypat
     monkeypatch.setattr(world.engine, "dispose", lambda: None)
     assert seal_operator.revoke(world.settings, human_only=True) is True
     assert world.reasons() == ["permission_revoked"]
-    world.path.write_bytes(sealed)
-    world.path.chmod(0o600)
+    restored = world.store.root / seal.RETAINED
+    restored.write_bytes(sealed)
+    restored.chmod(0o600)
     world.assert_ended(pin, "permission_revoked")
 
 
 def test_revocation_deletes_bytes_when_the_database_is_down(world, monkeypatch):
-    world.retain()
+    pin = world.retain()["candidate_seal_sha256"]
+    retained = world.path
+    payload = retained.read_bytes()
 
     def down(*args, **kwargs):
         raise OperationalError("fixture", {}, Exception("unavailable"))
@@ -422,8 +426,14 @@ def test_revocation_deletes_bytes_when_the_database_is_down(world, monkeypatch):
         with pytest.raises(OperationalError):
             seal_operator.revoke(world.settings, human_only=True)
     assert not world.path.exists()
-    world.cleanup()  # The worker closes the audit trail once the database is back.
-    assert world.reasons() == ["artifact_unavailable"]
+    retained.write_bytes(payload)
+    retained.chmod(0o600)
+    with pytest.raises(ValueError, match="revocation pending"):
+        world.open(pin)
+    assert world.cleanup()
+    assert not retained.exists()
+    assert world.reasons() == ["permission_revoked"]
+    assert not (world.store.root / seal.PENDING).exists()
 
 
 def test_retention_period_expires_automatically(world):
@@ -590,3 +600,63 @@ def test_command_line_never_echoes_private_evidence(world, monkeypatch, tmp_path
     output = capsys.readouterr()
     assert json.loads(output.out)["derived_retention"] is True
     assert "fixture-subject-permission" not in output.out
+
+
+def test_revoke_holds_same_exclusive_lock_as_renewal(world, monkeypatch):
+    import fcntl
+
+    world.retain()
+    monkeypatch.setattr(seal_operator, "build_engine", lambda _: world.engine)
+    monkeypatch.setattr(world.engine, "dispose", lambda: None)
+    real = seal_operator.end
+
+    def record(*args, **kwargs):
+        fd = os.open(world.store.root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+        assert (world.store.root / seal.PENDING).is_file()
+        assert world.path.is_file()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(seal_operator, "end", record)
+    assert seal_operator.revoke(world.settings, human_only=True)
+    assert world.reasons() == ["permission_revoked"]
+    assert not world.path.exists()
+
+
+def test_legacy_cleanup_cannot_delete_or_refresh_retained_slot(world):
+    original = world.path
+    prior = world.open(world.original)
+    pin = world.retain()["candidate_seal_sha256"]
+    assert not original.exists()
+    assert world.path.name == seal.RETAINED
+    with pytest.raises(FileExistsError):
+        world.store.seal(prior, check_live=lambda *_: None)
+    # Older workers inspect only candidate.seal and refresh only cleanup.ready.
+    original.unlink(missing_ok=True)
+    heartbeat = world.store.root / seal.HEARTBEAT
+    marker = world.store.root / seal.RENEWAL_READY
+    old = marker.stat().st_mtime - 1
+    os.utime(marker, (old, old))
+    heartbeat.touch()
+    with pytest.raises(ValueError, match="retention support"):
+        world.open(pin)
+    assert world.path.is_file()
+    assert not world.cleanup()
+    assert world.open(pin).candidate == prior.candidate
+
+
+def test_cleanup_finishes_interrupted_retirement_without_fallback(world):
+    original = world.path
+    prior = original.read_bytes()
+    pin = world.retain()["candidate_seal_sha256"]
+    original.write_bytes(prior)
+    original.chmod(0o600)
+    with pytest.raises(ValueError, match="pin mismatch"):
+        world.open(world.original)
+    world.cleanup()
+    assert not original.exists()
+    assert world.open(pin).candidate == world.candidate

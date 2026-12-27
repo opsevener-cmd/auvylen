@@ -60,7 +60,18 @@ To end it early: `python -m aevyra_api.studies.v11_seal_operator --v12 --revoke`
 is deleted even if the database is down; the command then fails, and the worker closes the
 audit record later.
 
-An older worker does not know this format and deletes the seal. Deploy the worker first,
-and expect a code rollback to end retention. V1.1 seals keep their source-bound lifetime.
+Deploy the compatible worker first and keep it running. The retained slot uses
+`candidate.retained`, outside the old worker's `candidate.seal` cleanup path. The
+directory lock covers renewal, terminal audit and removal. An interrupted revocation
+leaves a private marker that blocks access until the worker completes the audit.
+If both candidate files exist after an interrupted switch, cleanup retires the original.
+V1.1 seals keep their source-bound lifetime.
+
+Roll back the web/API separately. Never rely on an old worker for deletion or
+revocation. Its heartbeat cannot authorize retained reads. Restore a compatible
+worker immediately if rolled back, or revoke with the compatible CLI before a
+planned downgrade. While no compatible worker runs, deletion can be delayed and
+source expiry without its audit marker will invalidate retention on recovery.
+Use the compatible operator CLI to revoke and check for the terminal audit event.
 Seal copies held outside the private directory, and the private holdout plan, are not
 cleaned up automatically.

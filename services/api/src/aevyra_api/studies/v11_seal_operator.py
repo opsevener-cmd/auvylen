@@ -104,8 +104,14 @@ def cleanup(engine: Engine, settings: Settings, *, human_only: bool = False) -> 
             reconcile(None)  # A removed directory must not leave an authorization open.
         return False
     return store.purge(
-        check_live=checker(engine, settings), reconcile=reconcile if human_only else None
+        check_live=checker(engine, settings),
+        reconcile=reconcile if human_only else None,
+        finish_revoke=lambda: end_revocation(engine),
     )
+
+
+def end_revocation(engine: Engine) -> None:
+    end(engine, reason="permission_revoked")
 
 
 def revoke(settings: Settings, *, human_only: bool) -> bool:
@@ -113,13 +119,18 @@ def revoke(settings: Settings, *, human_only: bool) -> bool:
     store = candidate_store(settings, human_only=human_only)
     if not human_only:
         return store.revoke()
-    engine = build_engine(settings)
-    try:
-        end(engine, reason="permission_revoked")
-    finally:
-        engine.dispose()
-        removed = store.revoke()
-    return removed
+
+    def record() -> None:
+        engine = build_engine(settings)
+        try:
+            end_revocation(engine)
+        finally:
+            engine.dispose()
+
+    if not store.root.exists():
+        record()
+        return False
+    return store.revoke(record=record)
 
 
 def main() -> int:

@@ -32,6 +32,9 @@ HEADER = struct.Struct("<QIII")
 RETAINED_FORMAT = "auvylen-v12-derived-retention-v1"
 MAX_BYTES = len(MAGIC) + HEADER.size + MAX_GRANT_BYTES + MAX_REVIEW_BYTES + MAX_CANDIDATE_BYTES
 FILENAME = "candidate.seal"
+# Pre-retention workers delete unrecognized payloads at FILENAME.
+RETAINED = "candidate.retained"
+PENDING = "revocation.pending"
 HEARTBEAT = "cleanup.ready"
 LEASE_SECONDS = 120
 RENEWAL_READY = "renewal.ready"
@@ -202,6 +205,28 @@ class Store:
             os.close(fd)
 
     @staticmethod
+    def _exists(fd: int, name: str) -> bool:
+        try:
+            os.stat(name, dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        return True
+
+    def _active(self, fd: int) -> str:
+        if self.human_only:
+            if self._exists(fd, PENDING):
+                raise ValueError("Permission revocation pending")
+            if self._exists(fd, RETAINED):
+                return RETAINED
+        return FILENAME
+
+    def _read_item(self, fd: int, name: str) -> Sealed:
+        item = self._decode(self._read(fd, name, MAX_BYTES)[0])
+        if isinstance(item.grant, RetainedGrant) != (name == RETAINED):
+            raise ValueError("Unexpected private candidate location")
+        return item
+
+    @staticmethod
     def _read(fd: int, name: str, maximum: int) -> tuple[bytes, os.stat_result]:
         handle = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
         with os.fdopen(handle, "rb") as source:
@@ -263,6 +288,8 @@ class Store:
             raise ValueError("Derived retention requires a live predecessor")
         with self._locked() as fd:
             self._require_worker(fd)
+            if self._active(fd) != FILENAME:
+                raise FileExistsError("Private candidate already retained")
             check_live(item.review, item.grant)
             self._write(fd, FILENAME, item.raw)
             try:
@@ -284,13 +311,16 @@ class Store:
         cls._require_worker(fd)
         _, heartbeat = cls._read(fd, HEARTBEAT, 0)
         _, marker = cls._read(fd, RENEWAL_READY, 0)
-        if marker.st_mtime_ns < heartbeat.st_mtime_ns:
+        if (
+            marker.st_mtime_ns < heartbeat.st_mtime_ns
+            or not 0 <= time.time() - marker.st_mtime < LEASE_SECONDS
+        ):
             raise ValueError("Worker lacks retention support")
 
     def renew(self, item: Sealed, *, check_live: LiveCheck, authorize: Callable[[], None]) -> str:
         """Replace only a live original V1.2 envelope, with byte-identical weights.
 
-        ``authorize`` commits the audit event before the swap. If anything fails after it,
+        ``authorize`` commits the audit event before the swap. If staging or the rename fails,
         the original stays in place and the next cleanup ends the unused authorization.
         """
         item = self._decode(item.raw)
@@ -299,7 +329,9 @@ class Store:
             raise ValueError("Expected a V1.2 retention grant")
         with self._locked() as fd:
             self._require_renewal_worker(fd)
-            prior = self._decode(self._read(fd, FILENAME, MAX_BYTES)[0])
+            if self._active(fd) != FILENAME:
+                raise ValueError("Already retained")
+            prior = self._read_item(fd, FILENAME)
             if (
                 not isinstance(prior.grant, HumanGrant)
                 or prior.sha256 != grant.prior_seal_sha256
@@ -321,8 +353,11 @@ class Store:
                 self._require_renewal_worker(fd)
                 if min(prior.grant.valid_until, grant.valid_until) <= datetime.now(UTC):
                     raise ValueError("Predecessor or retention expired")
-                os.replace(STAGING, FILENAME, src_dir_fd=fd, dst_dir_fd=fd)
+                # Commit the new slot durably before retiring the source-bound file.
+                # After a crash, purge finishes retiring the old file under this same lock.
+                os.replace(STAGING, RETAINED, src_dir_fd=fd, dst_dir_fd=fd)
                 os.fsync(fd)
+                self._delete(fd, FILENAME)
             finally:
                 self._delete(fd, STAGING)
             return item.sha256
@@ -330,7 +365,7 @@ class Store:
     def open(self, pin: str, *, check_live: LiveCheck) -> Sealed:
         with self._locked() as fd:
             self._require_worker(fd)
-            item = self._decode(self._read(fd, FILENAME, MAX_BYTES)[0])
+            item = self._read_item(fd, self._active(fd))
             if isinstance(item.grant, RetainedGrant):
                 self._require_renewal_worker(fd)
             if item.sha256 != pin:
@@ -338,10 +373,19 @@ class Store:
             check_live(item.review, item.grant)
             if item.grant.valid_until <= datetime.now(UTC):
                 raise ValueError("Private storage review expired")
-            self._require_worker(fd)
+            if isinstance(item.grant, RetainedGrant):
+                self._require_renewal_worker(fd)
+            else:
+                self._require_worker(fd)
             return item
 
-    def purge(self, *, check_live: LiveCheck, reconcile: Reconcile | None = None) -> bool:
+    def purge(
+        self,
+        *,
+        check_live: LiveCheck,
+        reconcile: Reconcile | None = None,
+        finish_revoke: Callable[[], None] | None = None,
+    ) -> bool:
         """Return whether invalid/expired bytes were deleted; refresh lease only on success.
 
         A transient database error propagates, expires the lease and refuses access.
@@ -355,20 +399,22 @@ class Store:
                 self._delete(fd, STAGING)
                 self._delete(fd, RENEWAL_READY)
             kept: UUID | None = None
-            try:
-                raw = self._read(fd, FILENAME, MAX_BYTES)[0]
-            except FileNotFoundError:
-                deleted = False
-            except ValueError:
-                deleted = self._delete(fd, FILENAME)
-            else:
+            deleted = False
+            if self.human_only and self._exists(fd, PENDING):
+                if finish_revoke is None:
+                    raise ValueError("Missing revocation recovery")
+                deleted = self._finish_revoke(fd, finish_revoke)
+            name = self._active(fd)
+            if name == RETAINED:
+                # Never fall back to an old grant, including after an interrupted swap.
+                self._delete(fd, FILENAME)
+            if self._exists(fd, name):
                 try:
-                    item = self._decode(raw)
+                    item = self._read_item(fd, name)
                     check_live(item.review, item.grant)
                 except ValueError:
-                    deleted = self._delete(fd, FILENAME)
+                    deleted = self._delete(fd, name)
                 else:
-                    deleted = False
                     if isinstance(item.grant, RetainedGrant):
                         kept = item.grant.authorization_id
             if reconcile is not None:
@@ -378,9 +424,25 @@ class Store:
                 self._write(fd, RENEWAL_READY, b"")
             return deleted
 
-    def revoke(self) -> bool:
-        """Operator action for an offline permission withdrawal."""
+    def _finish_revoke(self, fd: int, record: Callable[[], None]) -> bool:
+        # Preserve the pending marker on any failure. Even restored bytes cannot
+        # reopen the authorization before the worker retries the terminal event.
+        try:
+            record()
+        finally:
+            self._delete(fd, STAGING)
+            removed = self._delete(fd, RETAINED)
+            removed = self._delete(fd, FILENAME) or removed
+        self._delete(fd, PENDING)
+        return removed
+
+    def revoke(self, *, record: Callable[[], None] | None = None) -> bool:
+        """Serialize the terminal event and deletion with renewal and worker cleanup."""
         with self._locked() as fd:
-            if self.human_only:
-                self._delete(fd, STAGING)
-            return self._delete(fd, FILENAME)
+            if not self.human_only:
+                return self._delete(fd, FILENAME)
+            if record is None:
+                raise ValueError("V1.2 revocation requires audit closure")
+            if not self._exists(fd, PENDING):
+                self._write(fd, PENDING, b"")
+            return self._finish_revoke(fd, record)
