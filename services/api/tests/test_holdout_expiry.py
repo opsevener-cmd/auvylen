@@ -25,7 +25,7 @@ def test_archive_retention(tmp_path):
     assert link.is_symlink() and all(p.exists() for p in keep)
 
 
-def seed(session, *, partition="holdout", status="CLOSED", marker="HOLDOUT-3Y-V1", age=4):
+def seed(session, *, partition="holdout", status="CLOSED", marker="Policy\nHOLDOUT-3Y-V1", age=4):
     user = session.scalar(
         text("""
         INSERT INTO users (id, public_user_id, login_identifier, password_hash, role,
@@ -96,7 +96,7 @@ def test_expiry_postgres():
         with sessions.begin() as session:
             due = seed(session, age=3)
             recent = seed(session, age=2)
-            seed(session, marker="legacy")
+            seed(session, marker="NO-HOLDOUT-3Y-V1")
             seed(session, partition="development")
             seed(session, status="OPEN")
         with pytest.raises(DBAPIError, match="not eligible"), sessions.begin() as session:

@@ -14,15 +14,22 @@ def prune(root: Path, now: datetime, *, apply: bool) -> int:
     if root.is_symlink() or not root.is_dir():
         raise ValueError("Expected native backup directory")
     count = 0
+    invalid = 0
     for path in root.iterdir():
         match = ARCHIVE.fullmatch(path.name)
         if not match or path.is_symlink() or not path.is_file():
             continue
-        stamp = datetime.strptime(match[1], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+        try:
+            stamp = datetime.strptime(match[1], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+        except ValueError:
+            invalid += 1
+            continue
         if stamp <= now - AGE:
             if apply:
                 path.unlink(missing_ok=True)
             count += 1
+    if invalid:
+        raise ValueError(f"Unrecognized UTC archive timestamps: {invalid}")
     return count
 
 

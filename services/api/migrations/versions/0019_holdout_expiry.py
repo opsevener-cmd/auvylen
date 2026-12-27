@@ -22,8 +22,10 @@ def upgrade() -> None:
             AND s.status IN ('CLOSED','SEALED')
             AND EXISTS (SELECT 1 FROM collection_consent_versions v
               WHERE v.study_id = s.id AND v.version = 1
-              AND rtrim(v.text_en) LIKE '%HOLDOUT-3Y-V1'
-              AND rtrim(v.text_zh) LIKE '%HOLDOUT-3Y-V1')
+              AND rtrim(v.text_en,chr(13)||chr(10)||' ')
+                  ~ ('(^|'||chr(10)||')HOLDOUT-3Y-V1$')
+              AND rtrim(v.text_zh,chr(13)||chr(10)||' ')
+                  ~ ('(^|'||chr(10)||')HOLDOUT-3Y-V1$'))
             AND EXISTS (SELECT 1 FROM collection_audit a
               WHERE a.study_id = s.id AND a.action = 'study.governance'
               AND a.details->>'action' = 'close'
