@@ -1537,6 +1537,16 @@ class Studies:
                 ):
                     self.erase_photo(session, study, photo)
                 self.invalidate(session, study, "retention")
+                if study.partition == "development" and study.fixture_only:
+                    # Record only the revision. Explicit deletion/withdrawal never emits this.
+                    session.add(
+                        StudyAudit(
+                            study_id=study.id,
+                            actor_ref="system",
+                            action="study.automatic_retention",
+                            details={"revision": study.revision},
+                        )
+                    )
                 audit(session, None, "study.retention", str(study.id))
             for export in session.scalars(
                 select(StudyExport).where(

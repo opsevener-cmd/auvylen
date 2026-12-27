@@ -16,10 +16,12 @@ from aevyra_api.studies.v11_seal import (
     Grant,
     HumanGrant,
     LiveCheck,
+    RetainedGrant,
     Store,
     encode,
     parse_grant,
 )
+from aevyra_api.studies.v12_retention import check_retained
 
 
 def candidate_store(settings: Settings, *, human_only: bool = False) -> Store:
@@ -43,6 +45,9 @@ def checker(engine: Engine, settings: Settings) -> LiveCheck:
             or not settings.study_collection_enabled
         ):
             raise ValueError("Private study research is unavailable")
+        if isinstance(grant, RetainedGrant):
+            check_retained(engine, settings, raw, grant)
+            return
         review = reviewed_manifest(raw, grant.review_sha256)
         if isinstance(grant, HumanGrant):
             pins_match = grant.clip_vision_sha256 == VISION_SHA256
@@ -74,7 +79,7 @@ def prepare_sealer(
 ) -> Callable[[bytes], str]:
     store = candidate_store(settings, human_only=human_only)
     grant = parse_grant(grant_raw, grant_pin)
-    if isinstance(grant, HumanGrant) != human_only:
+    if isinstance(grant, RetainedGrant) or isinstance(grant, HumanGrant) != human_only:
         raise ValueError("Storage review does not cover this model")
     check = checker(engine, settings)
     store.require_ready()

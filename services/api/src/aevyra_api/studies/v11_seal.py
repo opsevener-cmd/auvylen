@@ -32,6 +32,8 @@ MAX_BYTES = len(MAGIC) + HEADER.size + MAX_GRANT_BYTES + MAX_REVIEW_BYTES + MAX_
 FILENAME = "candidate.seal"
 HEARTBEAT = "cleanup.ready"
 LEASE_SECONDS = 120
+RENEWAL_READY = "renewal.ready"
+STAGING = "candidate.renewing"
 Digest = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
 Reference = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=200)]
 
@@ -60,7 +62,23 @@ class HumanGrant(CommonGrant):
     clip_vision_sha256: Digest
 
 
-Grant = StorageGrant | HumanGrant
+class RetainedGrant(CommonGrant):
+    """Independent permission for the frozen head and its minimized verification data."""
+
+    format: Literal["auvylen-v12-derived-retention-v1"]
+    clip_vision_sha256: Digest
+    prior_seal_sha256: Digest
+    prior_review_sha256: Digest
+    permission_register_sha256: Digest
+    subject_rights_reference: Reference
+    rater_rights_reference: Reference
+    encoder_rights_reference: Reference
+    post_expiry_embeddings_and_fingerprints: Literal[True]
+    private_evaluation_only: Literal[True]
+    permission_until: AwareDatetime
+
+
+Grant = StorageGrant | HumanGrant | RetainedGrant
 GRANTS: TypeAdapter[Grant] = TypeAdapter(Grant)
 
 
@@ -85,7 +103,12 @@ def parse_grant(raw: bytes, pin: str) -> Grant:
     if not raw or len(raw) > MAX_GRANT_BYTES or digest(raw) != pin:
         raise ValueError("Private storage review pin or size mismatch")
     grant = GRANTS.validate_json(raw)
-    for reference in (grant.storage_review_reference, grant.withdrawal_review_reference):
+    references = [grant.storage_review_reference, grant.withdrawal_review_reference]
+    if isinstance(grant, RetainedGrant):
+        if grant.valid_until > grant.permission_until:
+            raise ValueError("Retention exceeds reviewed rights")
+        references.extend([grant.subject_rights_reference, grant.rater_rights_reference, grant.encoder_rights_reference])
+    for reference in references:
         if (
             any(ord(c) < 32 for c in reference)
             or reference.lower() in {"todo", "tbd", "placeholder", "unknown", "none", "null"}
@@ -117,9 +140,9 @@ def decode(raw: bytes) -> Sealed:
     candidate = raw[offset + grant_size + review_size :]
     if digest(review) != grant.review_sha256:
         raise ValueError("Private seal roster digest mismatch")
-    if isinstance(grant, HumanGrant) != raw.startswith(V12_MAGIC):
+    if isinstance(grant, (HumanGrant, RetainedGrant)) != raw.startswith(V12_MAGIC):
         raise ValueError("Seal format differs from storage review")
-    if isinstance(grant, HumanGrant):
+    if isinstance(grant, (HumanGrant, RetainedGrant)):
         v12_candidate.load(candidate, grant.candidate_sha256)
     else:
         v11_candidate.load(candidate, grant.candidate_sha256)
@@ -131,7 +154,7 @@ def decode(raw: bytes) -> Sealed:
 
 def encode(grant_raw: bytes, grant_pin: str, review: bytes, candidate: bytes) -> Sealed:
     grant = parse_grant(grant_raw, grant_pin)
-    magic = V12_MAGIC if isinstance(grant, HumanGrant) else MAGIC
+    magic = V12_MAGIC if isinstance(grant, (HumanGrant, RetainedGrant)) else MAGIC
     if not 0 < len(review) <= MAX_REVIEW_BYTES or not 0 < len(candidate) <= MAX_CANDIDATE_BYTES:
         raise ValueError("Private seal input exceeds limits")
     raw = magic + HEADER.pack(int(time.time()), len(grant_raw), len(review), len(candidate))
@@ -147,7 +170,7 @@ class Store:
 
     def _decode(self, raw: bytes) -> Sealed:
         item = decode(raw)
-        if isinstance(item.grant, HumanGrant) != self.human_only:
+        if isinstance(item.grant, (HumanGrant, RetainedGrant)) != self.human_only:
             raise ValueError("Candidate belongs in a different private directory")
         return item
 
@@ -227,6 +250,8 @@ class Store:
     def seal(self, item: Sealed, *, check_live: LiveCheck) -> str:
         # Reparse even caller-created dataclasses; never trust an unchecked item.
         item = self._decode(item.raw)
+        if isinstance(item.grant, RetainedGrant):
+            raise ValueError("Derived retention requires a live predecessor")
         with self._locked() as fd:
             self._require_worker(fd)
             check_live(item.review, item.grant)
@@ -245,10 +270,56 @@ class Store:
                 raise
             return saved.sha256
 
+    @classmethod
+    def _require_renewal_worker(cls, fd: int) -> None:
+        cls._require_worker(fd)
+        _, heartbeat = cls._read(fd, HEARTBEAT, 0)
+        _, marker = cls._read(fd, RENEWAL_READY, 0)
+        if marker.st_mtime_ns < heartbeat.st_mtime_ns:
+            raise ValueError("Worker lacks retention support")
+
+    def renew(self, item: Sealed, *, check_live: LiveCheck) -> str:
+        """Replace only a live original V1.2 envelope, with byte-identical weights."""
+        item = self._decode(item.raw)
+        grant = item.grant
+        if not self.human_only or not isinstance(grant, RetainedGrant):
+            raise ValueError("Expected a V1.2 retention grant")
+        with self._locked() as fd:
+            self._require_renewal_worker(fd)
+            prior = self._decode(self._read(fd, FILENAME, MAX_BYTES)[0])
+            if (
+                not isinstance(prior.grant, HumanGrant)
+                or prior.sha256 != grant.prior_seal_sha256
+                or prior.grant.review_sha256 != grant.prior_review_sha256
+                or prior.grant.source_revision != grant.source_revision
+                or prior.grant.clip_vision_sha256 != grant.clip_vision_sha256
+                or prior.candidate != item.candidate
+                or grant.valid_until <= prior.grant.valid_until
+            ):
+                raise ValueError("Predecessor or immutable candidate differs")
+            check_live(prior.review, prior.grant)
+            check_live(item.review, grant)
+            self._write(fd, STAGING, item.raw)
+            try:
+                if self._read(fd, STAGING, MAX_BYTES)[0] != item.raw:
+                    raise ValueError("Staged bytes differ")
+                check_live(item.review, grant)
+                check_live(prior.review, prior.grant)
+                self._require_renewal_worker(fd)
+                if prior.grant.valid_until <= datetime.now(UTC):
+                    raise ValueError("Predecessor expired")
+                os.replace(STAGING, FILENAME, src_dir_fd=fd, dst_dir_fd=fd)
+                os.fsync(fd)
+            finally:
+                self._delete(fd, STAGING)
+            return item.sha256
+
     def open(self, pin: str, *, check_live: LiveCheck) -> Sealed:
         with self._locked() as fd:
             self._require_worker(fd)
             item = self._decode(self._read(fd, FILENAME, MAX_BYTES)[0])
+            if isinstance(item.grant, RetainedGrant):
+                self._require_renewal_worker(fd)
             if item.sha256 != pin:
                 raise ValueError("Private seal pin mismatch")
             check_live(item.review, item.grant)
@@ -265,6 +336,9 @@ class Store:
         """
         with self._locked() as fd:
             self._delete(fd, HEARTBEAT)
+            if self.human_only:
+                self._delete(fd, STAGING)
+                self._delete(fd, RENEWAL_READY)
             try:
                 raw = self._read(fd, FILENAME, MAX_BYTES)[0]
             except FileNotFoundError:
@@ -280,9 +354,13 @@ class Store:
                 else:
                     deleted = False
             self._write(fd, HEARTBEAT, b"")
+            if self.human_only:
+                self._write(fd, RENEWAL_READY, b"")
             return deleted
 
     def revoke(self) -> bool:
         """Operator action for an offline permission withdrawal."""
         with self._locked() as fd:
+            if self.human_only:
+                self._delete(fd, STAGING)
             return self._delete(fd, FILENAME)
