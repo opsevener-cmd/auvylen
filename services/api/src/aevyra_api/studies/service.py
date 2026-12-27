@@ -60,6 +60,10 @@ from aevyra_api.studies.models import (
     StudyGarbage,
 )
 
+# Marks exactly one revision as scheduled expiry. Withdrawal, deletion, rejection and every
+# other change never emit it, so derived retention can tell them apart.
+AUTOMATIC_RETENTION = "study.automatic_retention"
+
 # A bracketed value the sample consent asks the operator to fill in, e.g. "[REMOVAL CONTACT]".
 UNFILLED_PLACEHOLDER = re.compile(r"\[[^\]\n]{2,80}\]")
 
@@ -1537,6 +1541,14 @@ class Studies:
                 ):
                     self.erase_photo(session, study, photo)
                 self.invalidate(session, study, "retention")
+                session.add(
+                    StudyAudit(
+                        study_id=study.id,
+                        actor_ref="system",
+                        action=AUTOMATIC_RETENTION,
+                        details={"revision": study.revision},
+                    )
+                )
                 audit(session, None, "study.retention", str(study.id))
             for export in session.scalars(
                 select(StudyExport).where(

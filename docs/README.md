@@ -28,7 +28,8 @@ disagree, trust the current guide.
   [sealed evaluation](phase7a/sealed-holdout-evaluation.md) · [rehearsal report](phase7a/holdout-rehearsal-report.md)
 - Imports: [portraits](phase7a/external-portrait-import.md) · [human ratings](phase7a/external-human-rating-import.md) ·
   [AI scores](phase7a/ai-score-upload.md) · [reusing an older study](phase7a/legacy-study-reuse.md)
-- [Photo-random experiment](phase7a/photo-random-experiment.md)
+- [Photo-random experiment](phase7a/photo-random-experiment.md) ·
+  [Retention: expiry, withdrawal, derived artifacts](derived-retention.md)
 
 **Models and research**
 - [1–10 scoring model](aesthetic-scoring.md) and its
