@@ -1,0 +1,8 @@
+[Unit]
+Description=Expire opted-in closed holdout records
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/auvylen-b
+ExecStart=/bin/bash scripts/expire-holdouts.sh --apply

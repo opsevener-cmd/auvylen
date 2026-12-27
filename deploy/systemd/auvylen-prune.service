@@ -1,0 +1,10 @@
+[Unit]
+Description=Expire local encrypted Auvylen archives
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/flock -n /run/auvylen-backup.lock /usr/bin/python3 -I /opt/auvylen-b/scripts/prune_backups.py --apply
+ProtectSystem=strict
+ReadWritePaths=/var/backups/auvylen /run
+ProtectHome=true
+NoNewPrivileges=true
