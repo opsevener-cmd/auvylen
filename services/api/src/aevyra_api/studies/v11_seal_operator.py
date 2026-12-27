@@ -4,22 +4,26 @@ import argparse
 import json
 import sys
 from collections.abc import Callable
+from uuid import UUID
 
 from aevyra_inference.photo_ridge import HEAD_SHA256, VERSION, VISION_SHA256
 from sqlalchemy import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from aevyra_api.config import Settings
+from aevyra_api.database import build_engine
 from aevyra_api.studies.legacy_photo_experiment import live_check
 from aevyra_api.studies.migration_preflight import reviewed_manifest
 from aevyra_api.studies.v11_seal import (
     Grant,
     HumanGrant,
     LiveCheck,
+    RetainedGrant,
     Store,
     encode,
     parse_grant,
 )
+from aevyra_api.studies.v12_retention import check_retained, end
 
 
 def candidate_store(settings: Settings, *, human_only: bool = False) -> Store:
@@ -43,6 +47,9 @@ def checker(engine: Engine, settings: Settings) -> LiveCheck:
             or not settings.study_collection_enabled
         ):
             raise ValueError("Private study research is unavailable")
+        if isinstance(grant, RetainedGrant):
+            check_retained(engine, settings, raw, grant)
+            return
         review = reviewed_manifest(raw, grant.review_sha256)
         if isinstance(grant, HumanGrant):
             pins_match = grant.clip_vision_sha256 == VISION_SHA256
@@ -74,7 +81,7 @@ def prepare_sealer(
 ) -> Callable[[bytes], str]:
     store = candidate_store(settings, human_only=human_only)
     grant = parse_grant(grant_raw, grant_pin)
-    if isinstance(grant, HumanGrant) != human_only:
+    if isinstance(grant, RetainedGrant) or isinstance(grant, HumanGrant) != human_only:
         raise ValueError("Storage review does not cover this model")
     check = checker(engine, settings)
     store.require_ready()
@@ -88,9 +95,31 @@ def prepare_sealer(
 
 def cleanup(engine: Engine, settings: Settings, *, human_only: bool = False) -> bool:
     store = candidate_store(settings, human_only=human_only)
+
+    def reconcile(kept: UUID | None) -> None:
+        end(engine, keep=kept)
+
     if not store.root.exists():
+        if human_only:
+            reconcile(None)  # A removed directory must not leave an authorization open.
         return False
-    return store.purge(check_live=checker(engine, settings))
+    return store.purge(
+        check_live=checker(engine, settings), reconcile=reconcile if human_only else None
+    )
+
+
+def revoke(settings: Settings, *, human_only: bool) -> bool:
+    """Record a V1.2 permission withdrawal, and delete the bytes even if recording fails."""
+    store = candidate_store(settings, human_only=human_only)
+    if not human_only:
+        return store.revoke()
+    engine = build_engine(settings)
+    try:
+        end(engine, reason="permission_revoked")
+    finally:
+        engine.dispose()
+        removed = store.revoke()
+    return removed
 
 
 def main() -> int:
@@ -101,13 +130,14 @@ def main() -> int:
     command.add_argument("--revoke", action="store_true")
     args = parser.parse_args()
     try:
-        store = candidate_store(Settings(), human_only=args.v12)
+        settings = Settings()
         if args.prepare_directory:
             # Exclusive creation: never chmod or modify an existing directory.
-            store.root.mkdir(mode=0o700, exist_ok=False)
+            candidate_store(settings, human_only=args.v12).root.mkdir(mode=0o700, exist_ok=False)
             result = {"status": "private_directory_prepared", "candidate_persisted": False}
         else:
-            result = {"status": "private_candidate_revoked", "removed": store.revoke()}
+            removed = revoke(settings, human_only=args.v12)
+            result = {"status": "private_candidate_revoked", "removed": removed}
         print(json.dumps(result, sort_keys=True))
         return 0
     except (OSError, ValueError, RuntimeError, SQLAlchemyError) as exc:

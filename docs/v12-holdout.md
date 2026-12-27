@@ -4,6 +4,8 @@ Use a new independent holdout study with a separate custodian. Keep the frozen
 candidate and cleanup worker in the authorized environment. Complete the
 evaluation within the earliest applicable authorization and retention deadline.
 Never extend a review by editing timestamps. If the candidate expires, stop.
+To outlive source expiry, apply a separate [retention authorization](derived-retention.md)
+before building and registering the plan: it changes the seal and review digests.
 
 Before any upload, document the development review and independent subject
 exclusion procedure. In the private API environment call

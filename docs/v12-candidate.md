@@ -31,3 +31,5 @@ and cannot establish generalization.
    `python -m aevyra_api.studies.v11_seal_operator --v12 --revoke`
    and verify deletion. Omitting --v12 targets the old slot. A stale worker
    lease refuses access but cannot delete data while the worker is stopped.
+6. The seal is deleted when its source photos expire. Keeping it longer needs a
+   separate reviewed authorization; see [derived retention](derived-retention.md).

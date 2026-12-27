@@ -19,7 +19,9 @@ from sqlalchemy import Engine
 from aevyra_api.config import Settings
 from aevyra_api.studies.migration_preflight import EvidenceRef
 from aevyra_api.studies.v11_holdout import PairRuntime, Score, development_summary
+from aevyra_api.studies.v11_seal import RetainedGrant
 from aevyra_api.studies.v11_seal_operator import candidate_store, checker
+from aevyra_api.studies.v12_retention import retained_constants
 
 FORMAT = "auvylen-v12-human-holdout-v1"
 
@@ -90,9 +92,12 @@ def prepare(
     ):
         raise ValueError("V1.2 plan differs from private seal")
     head = v12_candidate.load(sealed.candidate, plan.candidate_sha256)
-    fingerprints, mean, median = development_summary(
-        engine, settings, sealed.review, plan.development_collection_sha256
-    )
+    if isinstance(sealed.grant, RetainedGrant):
+        fingerprints, mean, median = retained_constants(sealed)
+    else:
+        fingerprints, mean, median = development_summary(
+            engine, settings, sealed.review, plan.development_collection_sha256
+        )
     if (
         sorted(fingerprints) != sorted(plan.development_photo_fingerprints)
         or mean != plan.training_mean
@@ -168,7 +173,10 @@ def build_plan(
     item = store.open(seal_pin, check_live=check)
     if item.grant.candidate_sha256 != candidate_pin or item.grant.review_sha256 != review_pin:
         raise ValueError("Candidate or development review pin mismatch")
-    fingerprints, mean, median = development_summary(engine, settings, item.review, review_pin)
+    if isinstance(item.grant, RetainedGrant):
+        fingerprints, mean, median = retained_constants(item)
+    else:
+        fingerprints, mean, median = development_summary(engine, settings, item.review, review_pin)
     plan = V12Plan(
         study_id=study_id,
         candidate_manifest_sha256=seal_pin,
