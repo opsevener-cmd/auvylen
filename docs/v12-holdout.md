@@ -36,3 +36,40 @@ directory or historical V1 inventory.
 Interpret aggregate errors on the 1–7 scale against mapped human means.
 Quartile groups retain ties and omit small subgroups. No V1 comparisons,
 commercial approval, serving changes or individual results are produced.
+
+## Operator helper on the Linux VPS
+
+From the production checkout fetch main and use a reviewed full SHA in REV.
+Run the script from that exact revision. The helper builds a separate API
+image on first use and runs a one-off container. It does not restart services
+or update the environment. Its settings reflect the Compose configuration
+for the one-off container. Confirm the serving API uses the same settings.
+
+```sh
+git fetch origin main
+git show "$REV:scripts/v12-preregister.sh" | bash -s -- "$REV" "$TITLE"
+```
+
+Default status mode checks only study metadata, including prior submissions
+even after deletion, latest consent acceptance, custodian eligibility and
+the real evaluation gate. Resolve all blockers before preparing the plan.
+Use a unique exact title. Do not open uploads until registration is complete.
+
+After documented review of the study, subject exclusion procedure and
+private plan retention, verify the original local sealed receipt independently.
+Use a root-only directory excluded from backups. The following command creates
+a fresh private subdirectory in /root and prompts on the operator terminal
+for the actual development and subject-overlap procedure review references.
+
+```sh
+git show "$REV:scripts/v12-preregister.sh" | bash -s -- "$REV" "$TITLE" prepare "$RECEIPT"
+```
+
+Keep the generated plan.json private and unchanged. Verify its SHA-256 against
+the printed plan_sha256. Transfer only plan_sha256 and candidate_manifest_sha256
+to the independent custodian through an authorized private channel. The
+custodian verifies the commitments and registers them in the authenticated UI.
+The helper does not register, approve or claim an attempt. A study can change
+after the check. Registration still enforces its own live checks. The private
+plan is outside worker cleanup. Remove it on withdrawal, expiry or when no
+longer needed, whichever comes first.
