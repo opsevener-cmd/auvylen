@@ -116,6 +116,15 @@ def main() -> None:
                             "v11_candidate_cleanup_failure",
                             extra={"error_type": type(exc).__name__},
                         )
+                    try:
+                        if cleanup_v11(checks.engine, settings, human_only=True):
+                            logger.info("v12_private_candidate_revoked")
+                    except Exception as exc:
+                        # A candidate cleanup failure must not block unrelated retention/jobs.
+                        logger.error(
+                            "v12_candidate_cleanup_failure",
+                            extra={"error_type": type(exc).__name__},
+                        )
                     ModelService(checks.sessions, settings).purge()
                     PreferenceService(checks.sessions, settings).purge()
                     AestheticService(checks.sessions, settings).purge()

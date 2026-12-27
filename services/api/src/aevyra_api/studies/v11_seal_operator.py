@@ -1,4 +1,4 @@
-"""Owner-operated V1.1 seal lifecycle; the worker performs recurring cleanup."""
+"""Owner-operated V1.1 and V1.2 seal lifecycle; the worker performs recurring cleanup."""
 
 import argparse
 import json
@@ -13,28 +13,30 @@ from aevyra_api.config import Settings
 from aevyra_api.studies.legacy_photo_experiment import live_check
 from aevyra_api.studies.migration_preflight import reviewed_manifest
 from aevyra_api.studies.v11_seal import (
+    Grant,
+    HumanGrant,
     LiveCheck,
-    StorageGrant,
     Store,
     encode,
     parse_grant,
 )
 
 
-def candidate_store(settings: Settings) -> Store:
+def candidate_store(settings: Settings, *, human_only: bool = False) -> Store:
     # The production Compose private volume contains uploads/ and models/.
     # The existing application artifact backup only archives those two trees.
-    root = settings.private_model_root.parent / "v11-private-candidate"
+    name = "v12-private-candidate" if human_only else "v11-private-candidate"
+    root = settings.private_model_root.parent / name
     if any(
         root.resolve().is_relative_to(path.resolve())
         for path in (settings.private_upload_root, settings.private_model_root)
     ):
         raise ValueError("Private candidate must remain outside backed-up artifact roots")
-    return Store(root)
+    return Store(root, human_only=human_only)
 
 
 def checker(engine: Engine, settings: Settings) -> LiveCheck:
-    def check(raw: bytes, grant: StorageGrant) -> None:
+    def check(raw: bytes, grant: Grant) -> None:
         if (
             not settings.research_mode
             or settings.public_pilot
@@ -42,13 +44,18 @@ def checker(engine: Engine, settings: Settings) -> LiveCheck:
         ):
             raise ValueError("Private study research is unavailable")
         review = reviewed_manifest(raw, grant.review_sha256)
+        if isinstance(grant, HumanGrant):
+            pins_match = grant.clip_vision_sha256 == VISION_SHA256
+        else:
+            pins_match = (
+                grant.v1_head_sha256 == HEAD_SHA256 and grant.v1_vision_sha256 == VISION_SHA256
+            )
         if (
             review.experiment_encoder != VERSION
             or not review.encoder_review_reference
             or review.source_revision != grant.source_revision
             or grant.valid_until > review.valid_until
-            or grant.v1_head_sha256 != HEAD_SHA256
-            or grant.v1_vision_sha256 != VISION_SHA256
+            or not pins_match
         ):
             raise ValueError("Storage review exceeds the reviewed development scope")
         live_check(engine, "Test1", review, min_raters=settings.study_export_min_raters)
@@ -57,10 +64,18 @@ def checker(engine: Engine, settings: Settings) -> LiveCheck:
 
 
 def prepare_sealer(
-    engine: Engine, settings: Settings, review_raw: bytes, grant_raw: bytes, grant_pin: str
+    engine: Engine,
+    settings: Settings,
+    review_raw: bytes,
+    grant_raw: bytes,
+    grant_pin: str,
+    *,
+    human_only: bool = False,
 ) -> Callable[[bytes], str]:
-    store = candidate_store(settings)
+    store = candidate_store(settings, human_only=human_only)
     grant = parse_grant(grant_raw, grant_pin)
+    if isinstance(grant, HumanGrant) != human_only:
+        raise ValueError("Storage review does not cover this model")
     check = checker(engine, settings)
     store.require_ready()
     check(review_raw, grant)
@@ -71,8 +86,8 @@ def prepare_sealer(
     return seal
 
 
-def cleanup(engine: Engine, settings: Settings) -> bool:
-    store = candidate_store(settings)
+def cleanup(engine: Engine, settings: Settings, *, human_only: bool = False) -> bool:
+    store = candidate_store(settings, human_only=human_only)
     if not store.root.exists():
         return False
     return store.purge(check_live=checker(engine, settings))
@@ -80,12 +95,13 @@ def cleanup(engine: Engine, settings: Settings) -> bool:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--v12", action="store_true")
     command = parser.add_mutually_exclusive_group(required=True)
     command.add_argument("--prepare-directory", action="store_true")
     command.add_argument("--revoke", action="store_true")
     args = parser.parse_args()
     try:
-        store = candidate_store(Settings())
+        store = candidate_store(Settings(), human_only=args.v12)
         if args.prepare_directory:
             # Exclusive creation: never chmod or modify an existing directory.
             store.root.mkdir(mode=0o700, exist_ok=False)
