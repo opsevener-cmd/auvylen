@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Auvylen prune expiry every 15 minutes
+
+[Timer]
+OnCalendar=*-*-* *:00,15,30,45:00
+Persistent=true
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target
