@@ -187,11 +187,11 @@ class PairRuntime:
     check_live: Callable[[], None]
 
 
-def validate_development(
-    engine: Engine, settings: Settings, review_raw: bytes, plan: V11Plan
-) -> None:
+def development_summary(
+    engine: Engine, settings: Settings, review_raw: bytes, review_pin: str
+) -> tuple[set[str], float, float]:
     """Check the complete selected development photo fingerprints and baseline labels."""
-    review = reviewed_manifest(review_raw, plan.development_collection_sha256)
+    review = reviewed_manifest(review_raw, review_pin)
     with Session(engine, autoflush=False) as session, session.begin():
         session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
         source = find_study(session, "Test1")
@@ -208,21 +208,23 @@ def validate_development(
                 if pixel is None:
                     raise ValueError("Reviewed development pixel fingerprint missing")
                 fingerprints.add(pixel)
-            if (
-                fingerprints != set(plan.development_photo_fingerprints)
-                or not math.isclose(
-                    float(material.labels.mean()), plan.training_mean, rel_tol=0, abs_tol=1e-12
-                )
-                or not math.isclose(
-                    float(np.median(material.labels)),
-                    plan.training_median,
-                    rel_tol=0,
-                    abs_tol=1e-12,
-                )
-            ):
-                raise ValueError("Development fingerprints or training-only constants differ")
+            return fingerprints, float(material.labels.mean()), float(np.median(material.labels))
         finally:
             material.payloads.clear()
+
+
+def validate_development(
+    engine: Engine, settings: Settings, review_raw: bytes, plan: V11Plan
+) -> None:
+    fingerprints, mean, median = development_summary(
+        engine, settings, review_raw, plan.development_collection_sha256
+    )
+    if (
+        fingerprints != set(plan.development_photo_fingerprints)
+        or not math.isclose(mean, plan.training_mean, rel_tol=0, abs_tol=1e-12)
+        or not math.isclose(median, plan.training_median, rel_tol=0, abs_tol=1e-12)
+    ):
+        raise ValueError("Development fingerprints or training-only constants differ")
 
 
 def prepare(

@@ -128,6 +128,19 @@ def sealed_fixture(credits, tmp_path, request):
             v1_photo_fingerprints=["b" * 64],
             v1_subject_overlap_review_reference="generated-fixture-independence-review",
         )
+    if getattr(request, "param", None) == "v12":
+        candidate = now()
+        plan = ev.V12Plan(
+            study_id=UUID(study),
+            candidate_manifest_sha256=model_pin,
+            candidate_sha256="d" * 64,
+            development_collection_sha256=digest,
+            development_photo_fingerprints=[digest],
+            development_review_reference="generated-development-reference",
+            subject_overlap_review_reference="generated-subject-review",
+            training_mean=3,
+            training_median=3,
+        )
     raw = plan.model_dump_json().encode()
     pin = hashlib.sha256(raw).hexdigest()
     assert ev.parse_plan(raw, pin) == plan
@@ -543,3 +556,63 @@ def test_paired_product_scale_and_historical_inventory(tmp_path):
     assert result["v11"]["mae"] == 0
     assert result["v11"]["spearman"] == pytest.approx(1.0)
     assert result["development_mean_baseline"]["mae"] == 2.0
+
+
+@pytest.mark.parametrize("sealed_fixture", ["v12"], indirect=True)
+def test_v12_human_holdout(approved_fixture, monkeypatch):
+    data, plan, pin, seal, created, _, photos, _ = approved_fixture
+    calls = []
+    valid = True
+
+    def live():
+        if not valid:
+            raise ValueError("fixture revoked")
+
+    def predict(images):
+        calls.append(len(images))
+        return np.full(len(images), 4.0)
+
+    runtime = paired.PairRuntime(created, now() + timedelta(hours=2), predict, live)
+    with pytest.raises(ValueError, match="private seal"):
+        ev.run(data, plan, pin, seal, data.settings.private_model_root, fixture=True)
+    with pytest.raises(ValueError, match="Private human-only"):
+        ev.run(data, plan, pin, seal, None, fixture=True)
+    monkeypatch.setattr(ev.human, "prepare", lambda *a, **kw: runtime)
+    assert ev.run(data, plan, pin, seal, None, fixture=True, preflight=True)["photos"] == 5
+    assert not calls
+    report = ev.run(data, plan, pin, seal, None, fixture=True)
+    assert not report["legacy_head_used"] and not report["release_eligible"]
+    assert report["validation"]["n"] == 5
+    assert report["human_quartile_tails"] is None
+    assert all(str(pid) not in repr(report) for pid in photos)
+    assert ev.run(data, plan, pin, seal, None, fixture=True) == report
+    assert calls == [4, 1]
+    valid = False
+    with pytest.raises(ValueError, match="fixture revoked"):
+        ev.run(data, plan, pin, seal, None, fixture=True)
+
+
+def test_v12_scale_and_tails():
+    plan = ev.V12Plan(
+        study_id=UUID(int=1),
+        candidate_manifest_sha256="1" * 64,
+        candidate_sha256="2" * 64,
+        development_collection_sha256="3" * 64,
+        development_photo_fingerprints=["4" * 64],
+        development_review_reference="generated-development-reference",
+        subject_overlap_review_reference="generated-subject-review",
+        training_mean=3,
+        training_median=3,
+    )
+    labels = np.linspace(1, 5, 20)
+    scores = 1 + 1.5 * (labels - 1)
+    groups = list(map(str, range(20)))
+    result = ev.human.aggregate_human(scores, labels, groups, plan)
+    assert result["validation"]["mae"] == 0
+    assert result["human_quartile_tails"]["high"]["models"]["v12"]["bias"] == 0
+    with pytest.raises(ValueError):
+        ev.human.aggregate_human(scores + 1, labels, groups, plan)
+    bad = {**plan.model_dump(mode="json"), "candidate_version": v11_candidate.VERSION}
+    raw = json.dumps(bad).encode()
+    with pytest.raises(ValueError):
+        ev.parse_plan(raw, hashlib.sha256(raw).hexdigest())
