@@ -1,4 +1,4 @@
-"""Fit V1.1 development candidates in place with an explicitly reviewed Test1 roster."""
+"""Evaluate V1.1 or human-only V1.2 with an explicitly reviewed Test1 roster."""
 
 import argparse
 import hashlib
@@ -11,10 +11,16 @@ from pathlib import Path
 import numpy as np
 from aevyra_contracts import EngineMetadata
 from aevyra_contracts.studies import STUDY_RATING_MAX
-from aevyra_inference import v11_candidate
+from aevyra_inference import v11_candidate, v12_experiment
 from aevyra_inference.engine import EngineRegistry
 from aevyra_inference.extractors import DINOV2, create_extractor
-from aevyra_inference.photo_ridge import HEAD_SHA256, VERSION, VISION_SHA256, PhotoRidge
+from aevyra_inference.photo_ridge import (
+    HEAD_SHA256,
+    VERSION,
+    VISION_SHA256,
+    ClipVision,
+    PhotoRidge,
+)
 from aevyra_inference.v11_experiment import evaluate
 from PIL import Image
 from sqlalchemy import Engine, text
@@ -60,6 +66,7 @@ def run(
     review: PrivateReview,
     alternate: PrivateReview | None,
     *,
+    human_only: bool = False,
     candidate_preview: bool = False,
     gain_125: bool = False,
     seal_candidate: Callable[[bytes], str] | None = None,
@@ -68,6 +75,8 @@ def run(
         raise ValueError("Private study research is unavailable")
     if STUDY_RATING_MAX != 5:
         raise ValueError("V1.1 experiment requires the original 1–5 human rating scale")
+    if human_only and (candidate_preview or gain_125 or seal_candidate is not None):
+        raise ValueError("Human-only evaluation cannot preview or seal a V1.1 model")
     validate_reviews(review, alternate)
     if (gain_125 or seal_candidate is not None) and not candidate_preview:
         raise ValueError("Candidate gain and sealing require the fixed recipe")
@@ -88,11 +97,13 @@ def run(
             live_check(engine, source_title, alternate, min_raters=min_raters)
 
     check()
-    for identifier in (VERSION, DINOV2) if alternate is not None else (VERSION,):
+    encoder = v12_experiment.CLIP if human_only else VERSION
+    title = "Auvylen V1.2" if human_only else "Auvylen V1.1 development experiment"
+    for identifier in (encoder, DINOV2) if alternate is not None else (encoder,):
         EngineRegistry.check_policy(
             EngineMetadata(
-                slug="auvylen-v11-development",
-                display_name="Auvylen V1.1 development experiment",
+                slug="auvylen-v12-development" if human_only else "auvylen-v11-development",
+                display_name=title,
                 version=identifier,
                 licensing_status="Private research only; separately reviewed artifacts",
                 provenance="Pinned encoder and reviewed Test1 primary human annotations",
@@ -111,7 +122,9 @@ def run(
         material = read_material(session, source, review, store, min_raters=min_raters)
     try:
         check()
-        model = PhotoRidge(settings.private_model_root / "photo-check-beta")
+        root = settings.private_model_root / "photo-check-beta"
+        legacy = None if human_only else PhotoRidge(root)
+        model = ClipVision(root) if legacy is None else legacy
         extractor = (
             create_extractor(DINOV2, settings.private_model_root / "pretrained")
             if alternate is not None
@@ -122,18 +135,26 @@ def run(
             if index % 4 == 0:
                 check()
             vector = model.embedding(payload)
-            v1.append(model.head.predict(vector))
-            clip.append(vector / np.linalg.norm(vector))
+            if legacy is not None:
+                v1.append(legacy.head.predict(vector))
+            norm = np.linalg.norm(vector)
+            if not np.isfinite(norm) or norm <= 0:
+                raise ValueError("Invalid CLIP feature")
+            clip.append(vector / norm)
             if extractor is not None:
                 dino.extend(extractor.extract_batch([payload]))
         check()
-        features = {VERSION: np.asarray(clip, dtype=np.float64)}
+        features = {encoder: np.asarray(clip, dtype=np.float64)}
         if dino:
             features[DINOV2] = np.asarray(dino, dtype=np.float64)
         material.payloads.clear()
         raw_v1 = np.asarray(v1, dtype=np.float64)
         result: dict[str, object]
-        if candidate_preview:
+        if human_only:
+            result = v12_experiment.evaluate(
+                features, material.labels, material.subjects, material.digests, check_live=check
+            )
+        elif candidate_preview:
             candidate = v11_candidate.fit(
                 features[VERSION], material.labels, raw_v1, material.digests
             )
@@ -178,8 +199,11 @@ def run(
         return {
             **result,
             "checked_encoders": sorted(features),
-            "v1_head_sha256": HEAD_SHA256,
-            "v1_vision_sha256": VISION_SHA256,
+            **(
+                {"clip_vision_sha256": VISION_SHA256}
+                if human_only
+                else {"v1_head_sha256": HEAD_SHA256, "v1_vision_sha256": VISION_SHA256}
+            ),
             "source_revision": review.source_revision,
             "selected_primary_human_ratings": material.ratings,
             "ai_labels_used": False,
@@ -193,7 +217,9 @@ def run(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--review-sha256", required=True)
-    parser.add_argument("--candidate-preview", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--human-only", action="store_true")
+    mode.add_argument("--candidate-preview", action="store_true")
     parser.add_argument("--gain-125", action="store_true")
     parser.add_argument("--storage-grant", type=Path)
     parser.add_argument("--storage-grant-sha256")
@@ -231,6 +257,7 @@ def main() -> int:
             settings,
             review,
             alternate,
+            human_only=args.human_only,
             candidate_preview=args.candidate_preview,
             gain_125=args.gain_125,
             seal_candidate=seal_candidate,

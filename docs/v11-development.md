@@ -87,6 +87,31 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 uv run python -m aevyra_api.studies.v11
 
 To add DINOv2, supply both `--dinov2-review "$TEST1_DINOV2_REVIEW"` and `--dinov2-review-sha256 "$TEST1_DINOV2_REVIEW_SHA256"`. The aggregate report pins the reviews, exact V1 artifacts, and split. Photos, embeddings, weights and per-image predictions are not written. Give precedence to consent, retention and withdrawal checks if the run is refused.
 
+## V1.2 human-only comparison
+
+Add `--human-only` to the development command above. This separate mode uses
+the reviewed CLIP vision graph from the V1 bundle, **without loading the old
+ridge head**, reading any sealed candidate, or using external labels. The
+review must cover this private use of the encoder and the Test1 roster.
+The label source is the existing primary human vote reader. The mode rejects
+candidate preview, storage and sealing. The existing V1.1 modes do not change.
+
+Protocol `v12-human-only-development-v1` repeats the same grouped splits,
+1–7 mapping and inner search independently for each approved encoder.
+The CLIP-only nested predictions are the previous unblended human head
+control, not a new independent estimate. Also evaluate a fixed CLIP RBF
+head (gamma 1, penalty 0.1) on each training fold. Only when the separately
+pinned DINOv2 review matches, add DINOv2 and a 50/50 mean of the two nested
+raw heads. For each method, compare unchanged output with suffixes
+`_125` and `_150` (deviations from each training fold's mean scaled by
+1.25 or 1.5, then clipped once). No gain is selected automatically.
+
+Check split digest, source revision and roster before comparing runs.
+Use overall errors, ranks and both tails including middle-group regressions.
+These are exploratory comparisons, with no inherited validation or release
+status from the old model. Separate approval and a fresh independent
+evaluation are still needed before release.
+
 ## VPS execution without a production rollout
 
 After the PR is merged and its CI passes, use the exact reviewed main revision
