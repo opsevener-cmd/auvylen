@@ -16,9 +16,9 @@ from aevyra_api.config import Settings
 from aevyra_api.credits.models import User, Wallet
 from aevyra_api.erasure import AccountErasure
 from aevyra_api.research.storage import PrivateArtifactStore
+from aevyra_api.studies import holdout_control, v12_holdout, v12_retention, v12_verify_registration
 from aevyra_api.studies import v11_seal as seal
 from aevyra_api.studies import v11_seal_operator as seal_operator
-from aevyra_api.studies import v12_holdout, v12_retention
 from aevyra_api.studies import v12_retention_operator as operator
 from aevyra_api.studies.migration_preflight import draft_authorization
 from aevyra_api.studies.models import (
@@ -560,16 +560,42 @@ def test_removed_directory_closes_the_authorization(world):
 def test_holdout_plan_uses_retained_constants_after_source_expiry(world, monkeypatch):
     receipt = world.retain()
     world.expire()
+    with world.sessions.begin() as session:
+        study = Study(
+            owner_id=session.get(Study, world.study_id).owner_id,
+            title="Synthetic holdout",
+            partition="holdout",
+            fixture_only=False,
+        )
+        session.add(study)
+        session.flush()
+        holdout_id = study.id
     plan = v12_holdout.build_plan(
         world.engine,
         world.settings,
-        uuid4(),
+        holdout_id,
         receipt["candidate_seal_sha256"],
         receipt["candidate_sha256"],
         receipt["review_sha256"],
         "fixture-development",
         "fixture-overlap",
     )
+    raw = plan.model_dump_json().encode()
+    with world.sessions.begin() as session:
+        session.add(
+            StudyAudit(
+                study_id=holdout_id,
+                actor_ref="synthetic",
+                action=holdout_control.REGISTERED,
+                details={
+                    "plan_sha256": hashlib.sha256(raw).hexdigest(),
+                    "candidate_manifest_sha256": plan.candidate_manifest_sha256,
+                },
+            )
+        )
+    v12_verify_registration.verify(world.engine, world.settings, raw)
+    with pytest.raises(ValueError, match="differ from registration"):
+        v12_verify_registration.verify(world.engine, world.settings, raw + b" ")
     monkeypatch.setattr(
         v12_holdout, "ClipVision", lambda _: SimpleNamespace(embedding=lambda raw: np.ones(512))
     )
