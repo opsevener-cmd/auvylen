@@ -134,6 +134,8 @@ generated inputs before using the numbers for a deployment decision.
 - Built the API runtime image from the branch based on main `7b0130e`. The
   `0019` to `0020` migration and Alembic schema check passed with disposable PostgreSQL.
   The test rejected the packaged `0018` graph before and after the upgrade.
+  The staged API returned HTTP 200 from `/ready` and the staged worker produced
+  a fresh heartbeat on the isolated PostgreSQL and Redis network.
 - The focused suite passed 68 tests. It covered expiry in two waves, V1.2 access after
   source deletion, withdrawal/revocation, the PostgreSQL record expiry guards, and
   exact verification of the existing synthetic plan after expiry. Adding a single
