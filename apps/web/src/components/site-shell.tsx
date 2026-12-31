@@ -4,13 +4,18 @@ import {usePathname} from "next/navigation";
 import {useState} from "react";
 import {useI18n} from "./i18n/provider";
 import type {Features} from "@/lib/features";
-export function SiteShell({children, pilot, features}: {children: React.ReactNode; pilot: boolean; features: Features}) {
+import {authHref} from "@/lib/safe-next";
+/** Back to the page they were reading; from the home or sign-in pages, on to the photo check. */
+const signInNext = (pathname: string) => ["/", "/login", "/register"].includes(pathname) ? "/photo-check" : pathname;
+
+/** `signedIn` only chooses between the Account and Sign in links. The API decides access. */
+export function SiteShell({children, pilot, features, signedIn = true}: {children: React.ReactNode; pilot: boolean; features: Features; signedIn?: boolean}) {
   const {locale, setLocale, t} = useI18n();
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
   // Credits and redemption live in the Account page; hidden features never appear here.
   const links = [["/", "Home"], ["/photo-check", "Photo check"], ...(features.aesthetic ? [["/research/aesthetic", "Aesthetic analysis"]] : []),
-    ["/research/preferences", "Personal research"], ["/research/studies", "Studies"], ["/research", "Research workspace"], ["/account", "Account"]];
+    ["/research/preferences", "Personal research"], ["/research/studies", "Studies"], ["/research", "Research workspace"], signedIn ? ["/account", "Account"] : [authHref("login", signInNext(pathname)), "Sign in"]];
   return <>
     <a href="#main" className="skip-link">{t("Skip to content")}</a>
     <header className="site-header"><div className="header-inner">

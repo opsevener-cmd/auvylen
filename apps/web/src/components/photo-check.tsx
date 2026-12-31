@@ -4,8 +4,9 @@ import {useCallback, useEffect, useRef, useState} from "react";
 import {z} from "zod";
 import type {PhotoCheckPhoto, PhotoCheckResult, PhotoCheckRoastLevel, PhotoCheckStatus} from "@auvylen/contracts";
 import {AccountError} from "@/lib/account-api";
-import {archetypeLabels, bandLabels, criteria, photoCheckConsentVersion, photoCheckRequest, photoCheckResultSchema, photoCheckStatusSchema, shrinkPhoto} from "@/lib/photo-check-api";
+import {archetypeLabels, bandLabels, criteria, photoCheckConsentVersion, photoCheckRequest, photoCheckResultSchema, photoCheckStatusSchema, pickPhotos, preparePhotos} from "@/lib/photo-check-api";
 import {useI18n} from "./i18n/provider";
+import {LoadFailed, SignInPrompt} from "./sign-in-prompt";
 
 const criterionLabels: Record<(typeof criteria)[number], string> = {
   lighting: "Lighting", sharpness: "Sharpness", framing: "Framing",
@@ -54,24 +55,21 @@ export function PhotoCheck() {
   useEffect(() => () => selected.forEach(item => URL.revokeObjectURL(item.url)), [selected]);
 
   if (signedOut) return <section className="max-w-xl">
-    <Heading/><p className="mt-6">{t("Sign in to check your photos.")}</p>
-    <p className="mt-5 flex gap-5"><Link className="button-primary" href="/login">{t("Sign in")}</Link><Link className="underline" href="/register">{t("Create account")}</Link></p>
+    <Heading/><SignInPrompt next="/photo-check/gemini"/>
   </section>;
-  if (!status) return <section className="max-w-xl"><Heading/>{error ? <p role="alert" className="mt-6">{t(error)}</p> : <p className="mt-6">{t("Loading…")}</p>}</section>;
+  if (!status) return <section className="max-w-xl"><Heading/>{error ? <LoadFailed message={error} retry={() => {setError(""); load();}}/> : <p className="mt-6">{t("Loading…")}</p>}</section>;
 
-  const choose = (files: FileList | null) => {
-    setError(""); setResult(null); setSelfConfirmed(false);
-    const list = Array.from(files ?? []).filter(file => ["image/jpeg", "image/png"].includes(file.type));
-    if (list.length > status.max_photos) setError("You can check up to 5 photos at a time.");
-    setSelected(list.slice(0, status.max_photos).map(file => ({file, url: URL.createObjectURL(file)})));
+  const choose = (files: File[]) => {
+    if (!files.length) return; // The picker was cancelled: keep the current photos.
+    const {photos, problem} = pickPhotos(files, status.max_photos);
+    setError(problem); setResult(null); setSelfConfirmed(false);
+    setSelected(photos.map(file => ({file, url: URL.createObjectURL(file)})));
   };
   const check = async () => {
     if (!selfConfirmed || busy) return;
     setBusy(true); setError("");
     try {
-      const photos = await Promise.all(selected.map(item => shrinkPhoto(item.file).catch(() => {
-        throw new Error("One of these photos could not be opened. Use JPEG or PNG photos.");
-      })));
+      const photos = await preparePhotos(selected.map(item => item.file));
       const checked = await photoCheckRequest("/analyses", photoCheckResultSchema,
         {photos, language: locale, self_and_adult_confirmed: selfConfirmed, roast: status.roast_available ? roast : "off"});
       setResult(checked);
@@ -108,7 +106,7 @@ export function PhotoCheck() {
       <p>{t("Choose 1 to 5 photos of yourself (JPEG or PNG)")}</p>
       {/* Styled label instead of the browser's untranslated file button. */}
       <label className="button-secondary mt-3 inline-flex cursor-pointer">{t(selected.length ? "Choose different photos" : "Choose photos")}
-        <input className="sr-only" type="file" disabled={busy} accept="image/jpeg,image/png" multiple aria-label={t("Choose 1 to 5 photos of yourself (JPEG or PNG)")} onChange={event => choose(event.target.files)}/></label>
+        <input className="sr-only" type="file" disabled={busy} accept="image/jpeg,image/png" multiple aria-label={t("Choose 1 to 5 photos of yourself (JPEG or PNG)")} onChange={event => {const files = Array.from(event.target.files ?? []); event.target.value = ""; choose(files);}}/></label>
       {selected.length > 0 && <ul className="mt-4 grid grid-cols-3 gap-3 sm:grid-cols-5">{selected.map(item => <li key={item.url}>
         {/* eslint-disable-next-line @next/next/no-img-element -- local preview, never uploaded from here */}
         <img src={item.url} alt="" className="aspect-[4/5] w-full rounded object-cover"/></li>)}</ul>}

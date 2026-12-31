@@ -5,6 +5,7 @@ import type {PhotoModel} from "@auvylen/contracts";
 import {AccountError} from "@/lib/account-api";
 import {modelState, photoCheckRequest, photoModelCopy, photoModelsSchema} from "@/lib/photo-check-api";
 import {useI18n} from "./i18n/provider";
+import {LoadFailed, SignInPrompt} from "./sign-in-prompt";
 
 /** One clearly labelled entrance per model, each with its own availability. */
 export function PhotoModels() {
@@ -12,6 +13,7 @@ export function PhotoModels() {
   const [models, setModels] = useState<PhotoModel[] | null>(null);
   const [signedOut, setSignedOut] = useState(false);
   const [error, setError] = useState("");
+  const [version, setVersion] = useState(0);
   useEffect(() => {
     let active = true;
     photoCheckRequest("/models", photoModelsSchema).then(value => {if (active) setModels(value);}).catch(failure => {
@@ -20,14 +22,13 @@ export function PhotoModels() {
       else setError(failure instanceof Error ? failure.message : "Service temporarily unavailable.");
     });
     return () => {active = false;};
-  }, []);
+  }, [version]);
   return <section className="max-w-3xl">
     <p className="eyebrow">{t("Photo check")}</p>
     <h1 className="text-3xl font-medium">{t("Choose a photo check")}</h1>
     <p className="mt-4 leading-7 text-[#63706a]">{t("Two separate models. Each has its own terms and its own result.")}</p>
-    {signedOut && <><p className="mt-6">{t("Sign in to check your photos.")}</p>
-      <p className="mt-4 flex gap-5"><Link className="button-primary" href="/login">{t("Sign in")}</Link><Link className="underline" href="/register">{t("Create account")}</Link></p></>}
-    {error && <p role="alert" className="mt-6 text-[#8c513c]">{t(error)}</p>}
+    {signedOut && <SignInPrompt next="/photo-check"/>}
+    {error && <LoadFailed message={error} retry={() => {setError(""); setVersion(value => value + 1);}}/>}
     {!signedOut && !error && !models && <p className="mt-6">{t("Loading…")}</p>}
     <ul className="mt-8 grid gap-4 sm:grid-cols-2">{Object.entries(photoModelCopy).map(([slug, copy]) => {
       const model = models?.find(item => item.slug === slug);

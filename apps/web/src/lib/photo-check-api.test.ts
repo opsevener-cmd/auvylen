@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 import {allowedApiPath, requestBodyLimit} from "./api-proxy-policy";
-import {archetypeLabels, archetypes, bandLabels, modelState, nativeRefusals, nativeResultSchema, photoCheckError, photoCheckErrors, photoCheckResultSchema, photoCheckStatusSchema, photoModelCopy} from "./photo-check-api";
+import {archetypeLabels, archetypes, bandLabels, modelState, nativeRefusals, nativeResultSchema, photoCheckError, photoCheckErrors, photoCheckResultSchema, photoCheckStatusSchema, photoModelCopy, pickPhotos, preparePhotos} from "./photo-check-api";
 import {translate} from "./i18n/catalog";
 import zh from "./i18n/zh-CN.json";
 
@@ -85,5 +85,29 @@ describe("photo model entrances", () => {
     const keys = [...Object.values(photoModelCopy).flatMap(copy => [copy.maker, copy.summary]), ...Object.values(nativeRefusals),
       ...(["ready", "paused", "screening_unavailable", "not_approved"] as const).map(modelState), ...Object.values(photoCheckErrors)];
     for (const key of keys) expect(translate("zh-CN", key), key).not.toBe(key);
+  });
+});
+
+describe("choosing photos", () => {
+  const file = (name: string, type = "image/jpeg") => new File(["x"], name, {type});
+  it("says when unsupported files were left out instead of dropping them silently", () => {
+    const picked = pickPhotos([file("a.jpg"), file("b.heic", "image/heic"), file("c.png", "image/png")], 5);
+    expect(picked.photos.map(item => item.name)).toEqual(["a.jpg", "c.png"]);
+    expect(picked.problem).toBe("Some files were left out. Use JPEG or PNG photos.");
+    expect(pickPhotos([file("b.webp", "image/webp")], 5).photos).toEqual([]);
+  });
+  it("keeps at most the allowed number", () => {
+    const picked = pickPhotos(Array.from({length: 7}, (_, i) => file(`${i}.jpg`)), 5);
+    expect(picked.photos).toHaveLength(5);
+    expect(picked.problem).toBe("You can check up to 5 photos at a time.");
+    expect(pickPhotos([file("a.jpg")], 5).problem).toBe("");
+    for (const key of ["Some files were left out. Use JPEG or PNG photos.", "You can check up to 5 photos at a time."]) expect(Object.hasOwn(zh, key)).toBe(true);
+  });
+  it("decodes photos one at a time and in order", async () => {
+    let running = 0; let peak = 0;
+    const shrink = async (item: File) => {peak = Math.max(peak, ++running); await new Promise(resolve => setTimeout(resolve, 1)); running--; return item.name;};
+    expect(await preparePhotos([file("a"), file("b"), file("c")], shrink)).toEqual(["a", "b", "c"]);
+    expect(peak).toBe(1);
+    await expect(preparePhotos([file("a")], () => Promise.reject(new Error("decoder detail")))).rejects.toThrow("One of these photos could not be opened. Use JPEG or PNG photos.");
   });
 });
