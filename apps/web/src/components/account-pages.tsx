@@ -8,6 +8,8 @@ import {z} from "zod";
 import type {Account, CreditProduct} from "@auvylen/contracts";
 import {AccountError, accountDeleteSchema, accountRequest, accountSchema, creditProductsSchema, redemptionSchema, sessionSchema} from "@/lib/account-api";
 import {analysisSchema} from "@/lib/api-schemas";
+import {logFailure} from "@/lib/logging";
+import {researchStatusSchema} from "@/lib/research-api";
 import {authHref, safeNext} from "@/lib/safe-next";
 import {BuyCredits} from "@/components/credit-purchases";
 import {LoadFailed} from "@/components/sign-in-prompt";
@@ -86,7 +88,7 @@ export function AccountPage({historyOnly = false, showAnalyses = false}: {histor
     <h1 className="text-3xl font-medium">{historyOnly ? t("Analysis history") : t("Your account")}</h1>
     {!historyOnly && <>
       <p className="mt-5">{account.user.login_identifier}{account.user.role === "owner" ? t(" · OWNER") : ""}</p>
-      <div className="mt-5 flex gap-5">{account.user.role === "owner" && <Link href="/owner" className="underline">{t("Owner dashboard")}</Link>}{showAnalyses && <Link href="/analyze" className="underline">{t("Run Analysis")}</Link>}<Link href="/research/studies" className="underline">{t("Human rating studies")}</Link></div>
+      <div className="mt-5 flex flex-wrap gap-x-5 gap-y-2">{account.user.role === "owner" && <Link href="/owner" className="underline">{t("Owner dashboard")}</Link>}{showAnalyses && <Link href="/analyze" className="underline">{t("Run Analysis")}</Link>}<Link href="/research/studies" className="underline">{t("Human rating studies")}</Link><ResearchLinks/></div>
       {/* Credits and redemption live here rather than in the main navigation. */}
       <section id="credits" aria-labelledby="credits-title" className="mt-10 scroll-mt-24">
         <h2 id="credits-title" className="text-xl">{t("Credits")}</h2>
@@ -112,6 +114,20 @@ export function AccountPage({historyOnly = false, showAnalyses = false}: {histor
     {logoutError && <p role="alert" className="mt-4">{t(logoutError)}</p>}
     {!historyOnly && account.user.role === "user" && <DeleteAccount/>}
   </section>;
+}
+
+/** Only for accounts the API reports as authorized. The API still checks every research request. */
+function ResearchLinks() {
+  const {t} = useI18n();
+  const [authorized, setAuthorized] = useState(false);
+  useEffect(() => {
+    let active = true;
+    accountRequest("/research/status", researchStatusSchema).then(status => {if (active) setAuthorized(status.authorized);})
+      .catch(error => logFailure("research_status_failed", error, "WARNING")); // The rest of the page still works.
+    return () => {active = false;};
+  }, []);
+  if (!authorized) return null;
+  return <><Link href="/research/preferences" className="underline">{t("Personal research")}</Link><Link href="/research" className="underline">{t("Research workspace")}</Link></>;
 }
 
 function DeleteAccount() {

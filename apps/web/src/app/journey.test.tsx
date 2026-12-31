@@ -5,6 +5,7 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {AuthPage} from "@/components/account-pages";
 import {HomePage} from "@/components/home-page";
 import {LanguageProvider} from "@/components/i18n/provider";
+import {ResearchGuide} from "@/components/research-guide";
 import {SignInPrompt} from "@/components/sign-in-prompt";
 import {SiteShell} from "@/components/site-shell";
 import {features} from "@/lib/features";
@@ -22,12 +23,12 @@ beforeEach(() => {pathname = "/";});
 
 describe("signed-out journey", () => {
   it("offers sign-in and registration on the home page, leading to the photo check", () => {
-    const markup = html(<HomePage syntheticAvailable={false}/>);
+    const markup = html(<HomePage/>);
     expect(hrefs(markup)).toEqual(expect.arrayContaining(["/photo-check", "/register?next=%2Fphoto-check", "/login?next=%2Fphoto-check"]));
     expect(markup).toContain("How a photo check works");
   });
   it("shows neither once signed in", () => {
-    const links = hrefs(html(<HomePage syntheticAvailable={false} signedIn/>));
+    const links = hrefs(html(<HomePage signedIn/>));
     expect(links.filter(href => href.includes("?next="))).toEqual([]);
   });
   it("names Sign in or Account in the navigation and keeps the current page", () => {
@@ -46,6 +47,21 @@ describe("signed-out journey", () => {
   it("only uses the session cookie as a hint", () => {
     expect(hasSession(new Map([["auvylen_session", "x"]]))).toBe(true);
     expect(hasSession(new Map([["auvylen_csrf", "x"]]))).toBe(false);
+  });
+});
+
+describe("research stays out of the visitor's way", () => {
+  it("is absent from the home page and the main menu, whose links are for everyone", () => {
+    const menu = hrefs(html(<SiteShell pilot={false} features={features()}>x</SiteShell>).match(/<nav.*?<\/nav>/)![0]);
+    expect(menu).toEqual(["/", "/photo-check", "/research/studies", "/account"]);
+    expect(hrefs(html(<HomePage/>)).filter(href => href.startsWith("/research"))).toEqual([]);
+  });
+  it("keeps the nine-step guide, on the Research workspace", () => {
+    expect(html(<ResearchGuide/>).match(/class="step-number"/g)).toHaveLength(9);
+  });
+  it("marks the section being read, not only its first page", () => {
+    pathname = "/photo-check/gemini";
+    expect(html(<SiteShell pilot={false} features={features()}>x</SiteShell>)).toMatch(/aria-current="page"[^>]*href="\/photo-check"/);
   });
 });
 
