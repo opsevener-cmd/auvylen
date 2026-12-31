@@ -1,6 +1,10 @@
 import base64
 import binascii
+import hashlib
+import hmac
 import threading
+from typing import Annotated
+from uuid import UUID
 
 from aevyra_contracts.photo_check import (
     NativeCheckRequest,
@@ -12,10 +16,11 @@ from aevyra_contracts.photo_check import (
     PhotoCheckStatus,
     PhotoModel,
 )
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Header, Request
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from aevyra_api.accounts import pepper
 from aevyra_api.commercial.state import DomainError
 from aevyra_api.photo_check.beta import add_beta_scores
 from aevyra_api.photo_check.native import NATIVE_MODELS, NativeCheckService
@@ -69,8 +74,21 @@ async def read_body(request: Request) -> bytes:
     return bytes(payload)
 
 
+def request_digest(secret: str, user: UUID, key: UUID, payload: bytes) -> str:
+    """Bound to the exact body: a key reused with other photos is simply a new check, so it can
+    never return, or add an Auvylen score to, photos that Gemini has not screened."""
+    message = b"photo-check-request" + user.bytes + key.bytes + hashlib.sha256(payload).digest()
+    return hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()
+
+
 @router.post("/analyses", response_model=PhotoCheckResult, dependencies=[Depends(csrf)])
-async def analyze(request: Request, user: CurrentUser) -> PhotoCheckResult:
+async def analyze(
+    request: Request,
+    user: CurrentUser,
+    idempotency_key: Annotated[UUID | None, Header()] = None,
+) -> PhotoCheckResult:
+    """An optional Idempotency-Key makes a repeat of the same request safe: it returns the
+    first result, without a second Gemini call or charge."""
     data = service(request)
     # Consent and availability are checked before any untrusted photo is read.
     await run_in_threadpool(data.check_submit, user.id)
@@ -87,7 +105,14 @@ async def analyze(request: Request, user: CurrentUser) -> PhotoCheckResult:
                 raise DomainError("photo_check_confirmation_required", 422) from None
             raise DomainError("photo_check_invalid_photos", 422) from None
         photos = await run_in_threadpool(decode_photos, body)
-        result = await run_in_threadpool(data.analyze, user.id, photos, body.language, body.roast)
+        key = (
+            request_digest(pepper(data.settings), user.id, idempotency_key, payload)
+            if idempotency_key is not None
+            else None
+        )
+        result = await run_in_threadpool(
+            data.analyze, user.id, photos, body.language, body.roast, key
+        )
         await run_in_threadpool(add_beta_scores, data.settings, body, result)
         return result
     finally:

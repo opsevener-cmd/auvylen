@@ -87,6 +87,29 @@ Example lines and whether they are shown are listed in `services/api/tests/test_
 The page shows how many free checks are left, the date of the next free check, and the
 Credit cost and balance. The old 30-per-day limit is gone. The global daily spend cap stays.
 
+### If the connection drops
+
+The browser sends each check with an `Idempotency-Key` header (a random UUID; optional, so
+older clients keep working). If the response is lost, the page keeps the photos and offers
+"Get my result", which sends the same request again:
+
+| First check | Answer to the repeat |
+| --- | --- |
+| Finished | The same result: no Gemini call, free check or Credit used |
+| Still running | `409 photo_check_in_progress` |
+| Failed, or abandoned for over 10 minutes | Already refunded, so the check runs again |
+
+- `photo_check_analyses.request_key` holds an HMAC of the account, the key and the exact request
+  body, made with the server's pepper. Neither the key nor a plain hash of the photos is stored.
+  It is cleared when the check fails and with the result after 30 days.
+- Other photos under the same key are a new check. A repeat can therefore never attach a score to
+  photos that Gemini has not screened.
+- A check whose page was reloaded or closed cannot be asked for again: the browser no longer has
+  the photos.
+
+**Deploying it:** migration `0020_photo_check_request_key` adds one nullable column. Migrate before
+starting the new API. The previous release ignores the column, so rolling back needs no downgrade.
+
 ## How it works
 
 | Step | Where |

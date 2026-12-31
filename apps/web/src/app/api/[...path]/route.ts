@@ -18,7 +18,7 @@ async function proxy(request: NextRequest, context: {params: Promise<{path: stri
     });
   }
   const headers = new Headers();
-  for (const name of ["cookie", "content-type", "x-csrf-token", "x-upload-metadata"]) {
+  for (const name of ["cookie", "content-type", "x-csrf-token", "x-upload-metadata", "idempotency-key"]) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
@@ -57,9 +57,11 @@ async function proxy(request: NextRequest, context: {params: Promise<{path: stri
       body = payload;
     }
     const imageUpload = joined.startsWith("v1/research/preferences/datasets/") && joined.endsWith("/images");
+    // Waits on Gemini, whose own timeout is 30 seconds by default.
+    const photoCheck = /^v1\/photo-check\/(?:models\/[^/]+\/)?analyses$/.test(joined);
     const init: RequestInit & {duplex?: "half"} = {
       method: request.method, headers, cache: "no-store", body,
-      signal: AbortSignal.timeout(streamed ? 300000 : imageUpload ? 125000 : 15000),
+      signal: AbortSignal.timeout(streamed ? 300000 : imageUpload || photoCheck ? 125000 : 15000),
       redirect: "manual",
     };
     if (streamed && body) init.duplex = "half";

@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import {useCallback, useEffect, useRef, useState} from "react";
+import {type Attempt, failureMessage, mayHaveResult, request} from "@/lib/photo-check-attempt";
 import {z} from "zod";
 import type {PhotoCheckPhoto, PhotoCheckResult, PhotoCheckRoastLevel, PhotoCheckStatus} from "@auvylen/contracts";
 import {AccountError} from "@/lib/account-api";
@@ -37,6 +38,10 @@ export function PhotoCheck() {
   const [roast, setRoast] = useState<PhotoCheckRoastLevel>("off");
   const [selected, setSelected] = useState<Selected[]>([]);
   const [result, setResult] = useState<PhotoCheckResult | null>(null);
+  const attempt = useRef<Attempt | null>(null);
+  // The selection whose result may be ready on the server but never reached us.
+  const [lost, setLost] = useState<Selected[] | null>(null);
+  const waiting = lost !== null && lost === selected;
 
   const [version, setVersion] = useState(0);
   const load = useCallback(() => setVersion(value => value + 1), []);
@@ -65,19 +70,37 @@ export function PhotoCheck() {
     setError(problem); setResult(null); setSelfConfirmed(false);
     setSelected(photos.map(file => ({file, url: URL.createObjectURL(file)})));
   };
+  // Choosing other photos or another roast level makes it a different check.
+  const forget = () => {attempt.current = null; setLost(null);};
+  const begin = (body: object) => {
+    // Kept with its key so a lost response can be asked for again, byte for byte.
+    attempt.current = {key: crypto.randomUUID(), body};
+    return request(attempt.current);
+  };
+  const finish = (checked: PhotoCheckResult) => {
+    forget(); setResult(checked);
+    setSelfConfirmed(false); // Confirmed again for every upload.
+    load();
+  };
+  const failed = (failure: unknown) => {
+    setLost(before => mayHaveResult(failure, before === selected) ? selected : null);
+    setError(failureMessage(failure));
+    load();
+  };
+  const resume = async () => {
+    if (!attempt.current || busy) return;
+    setBusy(true); setError("");
+    try {finish(await photoCheckRequest("/analyses", photoCheckResultSchema, ...request(attempt.current)));} catch (failure) {failed(failure);} finally {setBusy(false);}
+  };
   const check = async () => {
     if (!selfConfirmed || busy) return;
     setBusy(true); setError("");
     try {
       const photos = await preparePhotos(selected.map(item => item.file));
       const checked = await photoCheckRequest("/analyses", photoCheckResultSchema,
-        {photos, language: locale, self_and_adult_confirmed: selfConfirmed, roast: status.roast_available ? roast : "off"});
-      setResult(checked);
-      setSelfConfirmed(false); // Confirmed again for every upload.
-      load();
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Service temporarily unavailable.");
-      load();
+        ...begin({photos, language: locale, self_and_adult_confirmed: selfConfirmed, roast: status.roast_available ? roast : "off"}));
+      finish(checked);
+    } catch (failure) {failed(failure);
     } finally {setBusy(false);}
   };
   const free = status.free_checks_now > 0;
@@ -102,7 +125,7 @@ export function PhotoCheck() {
       }}>{t("Accept and continue")}</button>
     </div>}
     {status.available && !status.consent_required && <Quota status={status}/>}
-    {status.available && !status.consent_required && !result && <div className={`mt-4 ${box}`}>
+    {(status.available || waiting) && !status.consent_required && !result && <div className={`mt-4 ${box}`}>
       <p>{t("Choose 1 to 5 photos of yourself (JPEG or PNG)")}</p>
       {/* Styled label instead of the browser's untranslated file button. */}
       <label className="button-secondary mt-3 inline-flex cursor-pointer">{t(selected.length ? "Choose different photos" : "Choose photos")}
@@ -112,15 +135,17 @@ export function PhotoCheck() {
         <img src={item.url} alt="" className="aspect-[4/5] w-full rounded object-cover"/></li>)}</ul>}
       <label className="mt-5 flex items-start gap-3"><input className="mt-1.5" type="checkbox" disabled={busy} checked={selfConfirmed} onChange={event => setSelfConfirmed(event.target.checked)}/>{t("This is me and I'm 18+.")}</label>
       {status.roast_available && <fieldset className="mt-4">
-        <label className="flex items-start gap-3"><input className="mt-1.5" type="checkbox" checked={roast !== "off"} onChange={event => setRoast(event.target.checked ? "gentle" : "off")}/>{t("Roast me 🔥")}</label>
+        <label className="flex items-start gap-3"><input className="mt-1.5" type="checkbox" disabled={busy} checked={roast !== "off"} onChange={event => {forget(); setRoast(event.target.checked ? "gentle" : "off");}}/>{t("Roast me 🔥")}</label>
         {roast !== "off" && <div className="mt-2 flex gap-5 pl-7" role="radiogroup" aria-label={t("Roast level")}>
-          {(["gentle", "spicy"] as const).map(level => <label key={level} className="flex items-center gap-2"><input type="radio" name="roast" checked={roast === level} onChange={() => setRoast(level)}/>{t(level === "gentle" ? "Gentle" : "Spicy")}</label>)}
+          {(["gentle", "spicy"] as const).map(level => <label key={level} className="flex items-center gap-2"><input type="radio" name="roast" disabled={busy} checked={roast === level} onChange={() => {forget(); setRoast(level);}}/>{t(level === "gentle" ? "Gentle" : "Spicy")}</label>)}
         </div>}
         <p className="mt-1 pl-7 text-sm text-[#63706a]">{t("Jokes about the photo, never about your looks.")}</p>
       </fieldset>}
-      <button className="button-primary mt-5" disabled={!selected.length || !selfConfirmed || !affordable || busy} onClick={() => void check()}>
+      {/* The lost check may have used the last Credit, so this one ignores the balance. */}
+      {waiting ? <button className="button-primary mt-5" disabled={busy} onClick={() => void resume()}>{t(busy ? "Getting your result…" : "Get my result")}</button>
+      : <button className="button-primary mt-5" disabled={!selected.length || !selfConfirmed || !affordable || busy} onClick={() => void check()}>
         {busy ? t("Checking your photos…") : !free && status.credit_cost > 0 ? t(status.credit_cost === 1 ? "Check my photos ({cost} Credit)" : "Check my photos ({cost} Credits)", {cost: status.credit_cost}) : t("Check my photos")}
-      </button>
+      </button>}
     </div>}
     {error && <p role="alert" className="mt-5 text-[#8c513c]">{t(error)}</p>}
     {result && <Results result={result} selected={selected} onAgain={() => {setResult(null); setSelected([]);}}/>}
