@@ -18,10 +18,10 @@ import logging
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, timedelta
 from decimal import Decimal
 from io import BytesIO
-from typing import Literal
+from typing import Literal, cast
 from uuid import UUID, uuid4
 
 from aevyra_contracts import EngineMetadata
@@ -462,6 +462,7 @@ class PhotoCheckService:
             budget.spent_micro_usd += row.reserved_micro_usd
             row.status, row.failure_reason = "FAILED", "abandoned"
             row.cost_micro_usd, row.completed_at = row.reserved_micro_usd, now()
+            row.request_key = None  # A retry of this request starts a new check.
             self._refund(session, row)
         session.execute(
             update(PhotoCheckAnalysis)
@@ -469,7 +470,7 @@ class PhotoCheckService:
                 PhotoCheckAnalysis.created_at < now() - RESULT_RETENTION,
                 PhotoCheckAnalysis.result.is_not(None),
             )
-            .values(result=None)
+            .values(result=None, request_key=None)
             # Pure SQL; no in-memory objects depend on cleared results.
             .execution_options(synchronize_session=False)
         )
@@ -513,12 +514,16 @@ class PhotoCheckService:
         roast: RoastLevel,
         *,
         screening: bool = False,
+        request_key: str | None = None,
     ) -> tuple[UUID, date, Funding | None, int, RoastLevel, ModelChoice]:
         day = self.today()
         analysis_id: UUID | None = None
         with self.sessions.begin() as session:
             budget = self._budget_row(session, day)
             self._sweep(session)
+            if request_key is not None and self._by_key(session, request_key) is not None:
+                # The same request arrived twice at once; analyze() found nothing to replay yet.
+                raise DomainError("photo_check_in_progress", 409)
             if screening:
                 # The caller checked the Auvylen model's own consent. The budget row is locked,
                 # so concurrent requests cannot pass the daily limit.
@@ -568,9 +573,16 @@ class PhotoCheckService:
                     funding=funding,
                     credits_charged=cost,
                     roast=roast,
+                    request_key=request_key,
                 )
                 session.add(row)
-                session.flush()
+                try:
+                    session.flush()
+                except IntegrityError:
+                    # The budget lock is per day, so only a repeat across midnight gets here.
+                    if request_key is None:
+                        raise
+                    raise DomainError("photo_check_in_progress", 409) from None
                 if cost:
                     # Debit now, refund on failure: the net charge applies only to a result.
                     append_credit(
@@ -614,11 +626,60 @@ class PhotoCheckService:
                 self._refund(session, row)
             row.status = "FAILED" if failure else "COMPLETED"
             row.failure_reason = failure
+            if failure:
+                row.request_key = None  # Refunded: a retry of this request starts a new check.
             row.cost_micro_usd = cost
             row.input_tokens = usage.input_tokens if usage else None
             row.output_tokens = usage.output_tokens if usage else None
             row.result = result
             row.completed_at = now()
+
+    @staticmethod
+    def _by_key(session: Session, request_key: str) -> PhotoCheckAnalysis | None:
+        return session.scalar(
+            select(PhotoCheckAnalysis).where(PhotoCheckAnalysis.request_key == request_key)
+        )
+
+    def _replay(self, user: UUID, request_key: str) -> PhotoCheckResult | None:
+        """The stored result of the same request, whose response may have been lost.
+
+        No provider call, quota use or charge. None means there is nothing to return and the
+        check should run.
+        """
+        day = self.today()
+        with self.sessions() as session:
+            row = self._by_key(session, request_key)
+            if row is None or row.user_id != user:
+                return None
+            if row.status == "RESERVED":
+                created = row.created_at
+                if created.tzinfo is None:  # SQLite drops the time zone.
+                    created = created.replace(tzinfo=UTC)
+                if created < now() - STALE_RESERVATION:
+                    return None  # The process died mid-call; _reserve refunds it first.
+                raise DomainError("photo_check_in_progress", 409)
+            if row.status != "COMPLETED" or row.result is None or row.funding is None:
+                return None
+            funding = cast(Funding, row.funding)
+            signup, weekly = self.free_remaining(session, user, day)
+            logger.info("photo_check_replayed", extra={"analysis_id": str(row.id)})
+            return PhotoCheckResult.model_validate(
+                {
+                    "id": row.id,
+                    "photos": row.result["photos"],
+                    "engine": ENGINE,
+                    "model": row.model,
+                    "advanced": tier_for(funding) == "advanced",
+                    "prompt_version": row.prompt_version,
+                    "created_at": row.completed_at or row.created_at,
+                    "funding": funding,
+                    "credits_charged": row.credits_charged,
+                    "free_checks_now": signup + weekly,
+                    "next_free_on": None
+                    if funding == "owner"
+                    else self.next_free_on(signup, weekly, day),
+                }
+            )
 
     def analyze(
         self,
@@ -626,13 +687,18 @@ class PhotoCheckService:
         images: Sequence[bytes],
         language: Language,
         roast: RoastLevel = "off",
+        request_key: str | None = None,
     ) -> PhotoCheckResult:
         if not 1 <= len(images) <= MAX_PHOTOS:
             raise DomainError("photo_check_invalid_photos", 422)
         if self.configuration() != "ready":
             raise DomainError("photo_check_unavailable", 503)
+        if request_key is not None:
+            replay = self._replay(user, request_key)
+            if replay is not None:
+                return replay
         analysis_id, day, funding, cost, roast, choice = self._reserve(
-            user, len(images), language, roast
+            user, len(images), language, roast, request_key=request_key
         )
         assert funding is not None  # Only a screening has none.
         assessment = self._assess(analysis_id, day, choice, images, language, roast)

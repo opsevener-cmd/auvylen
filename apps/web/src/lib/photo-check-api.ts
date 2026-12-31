@@ -86,6 +86,7 @@ export const photoCheckErrors: Record<string, string> = {
   photo_check_invalid_photos: "Use 1 to 5 JPEG or PNG photos.",
   photo_check_too_large: "These photos are too large. Try fewer or smaller photos.",
   photo_check_busy: "Photo check is busy. Wait a few seconds and try again.",
+  photo_check_in_progress: "Your check is still running. Wait a few seconds, then get your result.",
   photo_check_provider_failed: "The photo check didn't finish. You weren't charged. Please try again.",
   native_check_unavailable: "Auvylen V1 is not available right now.",
   native_check_paused: "Photo checks are paused until tomorrow. Please come back then.",
@@ -106,13 +107,15 @@ export function photoCheckError(status: number, body: string): AccountError {
   return new AccountError(status, fallback[status] ?? "Service temporarily unavailable.");
 }
 
-export async function photoCheckRequest<T>(path: string, schema: z.ZodType<T>, body?: object): Promise<T> {
+export async function photoCheckRequest<T>(path: string, schema: z.ZodType<T>, body?: object, options: {key?: string; timeout?: number} = {}): Promise<T> {
   try {
     const headers: Record<string, string> = {};
     if (body !== undefined) {headers["X-CSRF-Token"] = await csrfToken(); headers["Content-Type"] = "application/json";}
+    if (options.key) headers["Idempotency-Key"] = options.key;
     const response = await fetch(`/api/v1/photo-check${path}`, {
       method: body === undefined ? "GET" : "POST", credentials: "same-origin", cache: "no-store",
       headers, body: body === undefined ? undefined : JSON.stringify(body),
+      signal: options.timeout ? AbortSignal.timeout(options.timeout) : undefined,
     });
     if (!response.ok) throw photoCheckError(response.status, await response.text().catch(() => ""));
     return schema.parse(await response.json());

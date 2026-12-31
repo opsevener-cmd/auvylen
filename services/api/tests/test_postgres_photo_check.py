@@ -157,3 +157,61 @@ def test_concurrent_checks_never_grant_extra_free_checks_or_overspend_credits():
                 .where(CreditTransaction.transaction_type == "PHOTO_CHECK")
             )
         assert balance == 0 and debits == 2
+
+
+def test_concurrent_repeats_of_one_request_are_charged_once():
+    from aevyra_api.credits.ledger import append_credit, lock_wallet
+    from aevyra_api.credits.models import CreditTransaction, Wallet
+
+    with postgres_services() as (sessions, *_):
+        settings = Settings(
+            api_environment="test",
+            free_hook_enabled=True,
+            gemini_api_key=SecretStr(TEST_KEY),
+            free_hook_paid_tier_confirmed=True,
+            free_hook_daily_budget_usd=Decimal("100"),
+            photo_check_free_signup=0,
+            photo_check_free_weekly=0,
+            photo_check_credit_cost=1,
+            _env_file=None,
+        )
+        service = PhotoCheckService(sessions, settings, lambda s, choice: SlowProvider())
+        user, _ = AccountService(sessions, settings).register(
+            "photo-repeat-race", "test-photo-cap-password"
+        )
+        service.accept_consent(
+            user.id,
+            PhotoCheckConsentRequest(
+                consent_version=CONSENT_VERSION, adult_confirmed=True, processing_accepted=True
+            ),
+        )
+        with sessions.begin() as session:
+            append_credit(
+                session,
+                lock_wallet(session, user.id),
+                amount=10,
+                kind="TEST_GRANT",
+                reference_type="test",
+                reference_id="grant",
+                key="test-grant",
+            )
+
+        def attempt(_: int) -> str:
+            try:
+                return str(service.analyze(user.id, [b"photo"], "en", "off", "a" * 64).id)
+            except DomainError as error:
+                return error.detail
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            outcomes = set(pool.map(attempt, range(8)))
+        identifiers = outcomes - {"photo_check_in_progress"}
+        assert len(identifiers) == 1
+        assert attempt(0) in identifiers  # Asked again once finished: the same result.
+        with sessions() as session:
+            balance = session.scalar(select(Wallet.cached_balance).where(Wallet.user_id == user.id))
+            debits = session.scalar(
+                select(func.count())
+                .select_from(CreditTransaction)
+                .where(CreditTransaction.transaction_type == "PHOTO_CHECK")
+            )
+        assert balance == 9 and debits == 1

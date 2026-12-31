@@ -72,6 +72,7 @@ class PhotoCheckAnalysis(Base):
             name="ck_photo_check_funding",
         ),
         CheckConstraint("credits_charged >= 0", name="ck_photo_check_credits"),
+        UniqueConstraint("request_key", name="uq_photo_check_request_key"),
         Index("ix_photo_check_user_day", "user_id", "day"),
     )
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
@@ -96,3 +97,6 @@ class PhotoCheckAnalysis(Base):
     # Credits debited when reserved; refunded by a compensating ledger entry on failure.
     credits_charged: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     roast: Mapped[str] = mapped_column(String(8), default="off", server_default="off")
+    # Keyed digest of the browser's request key and exact request, so a repeat after a lost
+    # response returns this result. NULL without a key, after a failure and once expired.
+    request_key: Mapped[str | None] = mapped_column(String(64))
