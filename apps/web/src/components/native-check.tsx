@@ -4,8 +4,9 @@ import {useCallback, useEffect, useRef, useState} from "react";
 import {z} from "zod";
 import type {NativeCheckResult, PhotoModel} from "@auvylen/contracts";
 import {AccountError} from "@/lib/account-api";
-import {nativeConsentVersion, nativeRefusals, nativeResultSchema, photoCheckRequest, photoModelCopy, photoModelsSchema, shrinkPhoto} from "@/lib/photo-check-api";
+import {nativeConsentVersion, nativeRefusals, nativeResultSchema, photoCheckRequest, photoModelCopy, photoModelsSchema, pickPhotos, preparePhotos} from "@/lib/photo-check-api";
 import {useI18n} from "./i18n/provider";
+import {LoadFailed, SignInPrompt} from "./sign-in-prompt";
 
 const box = "rounded-lg border border-black/10 bg-white/70 p-5";
 type Selected = {file: File; url: string};
@@ -47,16 +48,14 @@ export function NativeCheck({slug}: {slug: string}) {
     setBusy(true); setError("");
     try {await action();} catch (failure) {setError(message(failure)); load();} finally {setBusy(false);}
   };
-  const choose = (files: FileList | null) => {
-    setError(""); setConfirmed(false);
-    const list = Array.from(files ?? []).filter(file => ["image/jpeg", "image/png"].includes(file.type));
-    if (list.length > 5) setError("You can check up to 5 photos at a time.");
-    setSelected(list.slice(0, 5).map(file => ({file, url: URL.createObjectURL(file)})));
+  const choose = (files: File[]) => {
+    if (!files.length) return; // The picker was cancelled: keep the current photos.
+    const {photos, problem} = pickPhotos(files, 5);
+    setError(problem); setConfirmed(false);
+    setSelected(photos.map(file => ({file, url: URL.createObjectURL(file)})));
   };
   const check = () => run(async () => {
-    const photos = await Promise.all(selected.map(item => shrinkPhoto(item.file).catch(() => {
-      throw new Error("One of these photos could not be opened. Use JPEG or PNG photos.");
-    })));
+    const photos = await preparePhotos(selected.map(item => item.file));
     setResult(await photoCheckRequest(`/models/${slug}/analyses`, nativeResultSchema, {photos, self_and_adult_confirmed: confirmed}));
     setConfirmed(false); // Confirmed again for every upload.
   });
@@ -66,8 +65,7 @@ export function NativeCheck({slug}: {slug: string}) {
     <p className="eyebrow">{t("Photo check")} · {t(copy.maker)}</p>
     <h1 className="text-3xl font-medium">{name}</h1>
     <p className="mt-4 leading-7 text-[#63706a]">{t(copy.summary)}</p>
-    {signedOut && <><p className="mt-6">{t("Sign in to check your photos.")}</p>
-      <p className="mt-4 flex gap-5"><Link className="button-primary" href="/login">{t("Sign in")}</Link><Link className="underline" href="/register">{t("Create account")}</Link></p></>}
+    {signedOut && <SignInPrompt next={`/photo-check/${slug}`}/>}
     {!signedOut && !model && !error && <p className="mt-6">{t("Loading…")}</p>}
     {model && !model.available && <div role="status" className={`mt-6 ${box}`}>
       <p>{t(model.reason === "paused" ? "Photo checks are paused until tomorrow. Please come back then." : "{name} is not available right now.", {name})}</p>
@@ -94,14 +92,14 @@ export function NativeCheck({slug}: {slug: string}) {
     {model?.available && gate === "adult" && !model.consent_required && !result && <div className={`mt-6 ${box}`}>
       <p>{t("Choose 1 to 5 photos of yourself (JPEG or PNG)")}</p>
       <label className="button-secondary mt-3 inline-flex cursor-pointer">{t(selected.length ? "Choose different photos" : "Choose photos")}
-        <input className="sr-only" type="file" disabled={busy} accept="image/jpeg,image/png" multiple aria-label={t("Choose 1 to 5 photos of yourself (JPEG or PNG)")} onChange={event => choose(event.target.files)}/></label>
+        <input className="sr-only" type="file" disabled={busy} accept="image/jpeg,image/png" multiple aria-label={t("Choose 1 to 5 photos of yourself (JPEG or PNG)")} onChange={event => {const files = Array.from(event.target.files ?? []); event.target.value = ""; choose(files);}}/></label>
       {selected.length > 0 && <ul className="mt-4 grid grid-cols-3 gap-3 sm:grid-cols-5">{selected.map(item => <li key={item.url}>
         {/* eslint-disable-next-line @next/next/no-img-element -- local preview only */}
         <img src={item.url} alt="" className="aspect-[4/5] w-full rounded object-cover"/></li>)}</ul>}
       <label className="mt-5 flex items-start gap-3"><input className="mt-1.5" type="checkbox" disabled={busy} checked={confirmed} onChange={event => setConfirmed(event.target.checked)}/>{t("This is me and I'm 18+.")}</label>
       <button className="button-primary mt-5" disabled={!selected.length || !confirmed || busy} onClick={() => void check()}>{t(busy ? "Checking your photos…" : "Check my photos")}</button>
     </div>}
-    {error && <p role="alert" className="mt-5 text-[#8c513c]">{t(error)}</p>}
+    {error && !signedOut && (model ? <p role="alert" className="mt-5 text-[#8c513c]">{t(error)}</p> : <LoadFailed message={error} retry={() => {setError(""); load();}}/>)}
     {result && <div className="mt-6 space-y-4">
       <h2 ref={heading} tabIndex={-1} className="text-2xl outline-none">{t("Your results")}</h2>
       {result.photos.map(photo => <article key={photo.index} className={`${box} flex gap-4`}>

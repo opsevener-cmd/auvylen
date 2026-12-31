@@ -24,6 +24,12 @@ export function BuyCredits() {
       .catch(error => {if (!cancelled) {setPacks([]); setError(message(error));}});
     return () => {cancelled = true;};
   }, []);
+  // Going back from Stripe can restore this page exactly as it was left, with Buy disabled.
+  useEffect(() => {
+    const restored = (event: PageTransitionEvent) => {if (event.persisted) setBusy(null);};
+    window.addEventListener("pageshow", restored);
+    return () => window.removeEventListener("pageshow", restored);
+  }, []);
   if (packs === null) return null;
   if (!packs.length && !error) return null;
   const testMode = packs.length > 0 && packs.every(isTestPack);

@@ -14,5 +14,11 @@ export function safeNext(value: string | null | undefined, fallback = "/account"
 
 /** A /login link that brings the user back to the current page afterwards. */
 export function loginHref(current: string): string {
-  return `/login?next=${encodeURIComponent(safeNext(current, "/"))}`;
+  return authHref("login", safeNext(current, "/"));
+}
+
+/** A sign-in or registration link that keeps the destination; unsafe or missing ones are dropped. */
+export function authHref(mode: "login" | "register", next?: string | null): string {
+  const target = safeNext(next, "");
+  return target ? `/${mode}?next=${encodeURIComponent(target)}` : `/${mode}`;
 }

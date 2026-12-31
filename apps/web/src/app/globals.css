@@ -198,6 +198,12 @@ details[open] > summary {margin-bottom: 8px;}
 #main .section-heading h2 {font-size: clamp(38px, 4vw, 58px); line-height: 1.05; letter-spacing: -.015em; max-width: 760px;}
 .section-heading > p:last-of-type:not(.eyebrow) {color: var(--muted); max-width: 520px; margin-top: 24px; font-size: 16px;}
 .feature-grid {display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; margin-top: 64px; border-top: 1px solid var(--ink);}
+@media (min-width: 861px) {
+  .home-section .feature-grid--three {grid-template-columns: repeat(3, 1fr);}
+  .feature-grid--three .feature-card:nth-child(n) {border-top: 0;}
+}
+.feature-grid--three {list-style: none; padding: 0;}
+.purpose-strip--after {margin-top: 96px; border-top: 1px solid var(--line);}
 .feature-card {padding: 36px 32px 8px 0; margin-right: 32px; border-right: 1px solid var(--line); transition: border-color .4s var(--ease);}
 .feature-card:last-child {border-right: 0; margin-right: 0;}
 .feature-card:hover {border-right-color: var(--brass);}

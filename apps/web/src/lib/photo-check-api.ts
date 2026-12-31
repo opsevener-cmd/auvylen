@@ -122,6 +122,25 @@ export async function photoCheckRequest<T>(path: string, schema: z.ZodType<T>, b
   }
 }
 
+export const photoTypes = ["image/jpeg", "image/png"];
+/** The photos to keep from a file picker, and a message when some were left out. */
+export function pickPhotos(files: readonly File[], max: number): {photos: File[]; problem: string} {
+  const supported = files.filter(file => photoTypes.includes(file.type));
+  const problem = supported.length < files.length ? "Some files were left out. Use JPEG or PNG photos."
+    : supported.length > max ? "You can check up to 5 photos at a time." : "";
+  return {photos: supported.slice(0, max), problem};
+}
+
+/** One at a time: decoding five full-size phone photos at once can exhaust a phone's memory. */
+export async function preparePhotos(files: readonly File[], shrink: (file: File) => Promise<string> = shrinkPhoto): Promise<string[]> {
+  const photos: string[] = [];
+  for (const file of files) {
+    try {photos.push(await shrink(file));}
+    catch {throw new Error("One of these photos could not be opened. Use JPEG or PNG photos.");}
+  }
+  return photos;
+}
+
 /** Downscale in the browser so uploads stay small; the server re-checks every photo. */
 export async function shrinkPhoto(file: File, longEdge = 1024): Promise<string> {
   const bitmap = await createImageBitmap(file);

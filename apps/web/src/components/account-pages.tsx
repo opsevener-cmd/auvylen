@@ -2,21 +2,23 @@
 import {useI18n} from "@/components/i18n/provider";
 
 import Link from "next/link";
-import {useEffect, useState} from "react";
+import {useCallback, useEffect, useState} from "react";
 import {useRouter} from "next/navigation";
 import {z} from "zod";
 import type {Account, CreditProduct} from "@auvylen/contracts";
-import {accountDeleteSchema, accountRequest, accountSchema, creditProductsSchema, redemptionSchema, sessionSchema} from "@/lib/account-api";
+import {AccountError, accountDeleteSchema, accountRequest, accountSchema, creditProductsSchema, redemptionSchema, sessionSchema} from "@/lib/account-api";
 import {analysisSchema} from "@/lib/api-schemas";
-import {safeNext} from "@/lib/safe-next";
+import {authHref, safeNext} from "@/lib/safe-next";
 import {BuyCredits} from "@/components/credit-purchases";
+import {LoadFailed} from "@/components/sign-in-prompt";
 
 const inputClass = "mt-2 w-full rounded-md border border-black/20 bg-white p-3";
 const buttonClass = "mt-6 rounded-md bg-[#253e34] px-5 py-3 text-white disabled:opacity-50";
 
 function message(error: unknown) {return error instanceof Error ? error.message : "Request failed.";}
 
-export function AuthPage({mode}: {mode: "register" | "login"}) {
+/** `next` comes from the URL, so it is always passed through safeNext before use. */
+export function AuthPage({mode, next}: {mode: "register" | "login"; next?: string}) {
   const {t} = useI18n();
   const router = useRouter();
   const [error, setError] = useState("");
@@ -30,7 +32,7 @@ export function AuthPage({mode}: {mode: "register" | "login"}) {
         await accountRequest(`/auth/${mode}`, sessionSchema, {
           login_identifier: String(form.get("identifier")), password: String(form.get("password")),
         });
-        router.push(safeNext(new URLSearchParams(window.location.search).get("next"))); router.refresh();
+        router.push(safeNext(next)); router.refresh();
       } catch (error) {setError(message(error));} finally {setBusy(false);}
     }}>
       <label className="block">{t("Username or email-like identifier")}<input name="identifier" required minLength={3} maxLength={120} autoComplete="username" className={inputClass}/></label>
@@ -39,33 +41,47 @@ export function AuthPage({mode}: {mode: "register" | "login"}) {
     </form>
     {error && <p role="alert" className="mt-5">{t(error)}</p>}
     <p className="mt-6 text-sm">{t("Use 12–128 characters. Pilot accounts have no email verification or self-service password recovery. Keep your credentials safe.")}</p>
-    <Link className="mt-6 inline-block underline" href={mode === "register" ? "/login" : "/register"}>{mode === "register" ? t("Already have an account? Sign in") : t("Create account")}</Link>
+    <Link className="mt-6 inline-block underline" href={authHref(mode === "register" ? "login" : "register", next)}>{mode === "register" ? t("Already have an account? Sign in") : t("Create account")}</Link>
   </section>;
 }
 
 function useAccount() {
   const [account, setAccount] = useState<Account | null>(null);
   const [error, setError] = useState("");
+  const [signedOut, setSignedOut] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [version, setVersion] = useState(0);
+  const retry = useCallback(() => {setLoaded(false); setError(""); setVersion(value => value + 1);}, []);
   useEffect(() => {
     let cancelled = false;
     accountRequest("/account", accountSchema).then(value => {
-      if (!cancelled) setAccount(value);
-    }).catch(error => {if (!cancelled) setError(message(error));}).finally(() => {
+      if (!cancelled) {setAccount(value); setSignedOut(false);}
+    }).catch(error => {
+      if (cancelled) return;
+      setSignedOut(error instanceof AccountError && error.status === 401); setError(message(error));
+    }).finally(() => {
       if (!cancelled) setLoaded(true);
     });
     return () => {cancelled = true;};
-  }, []);
-  return {account, setAccount, error, loaded};
+  }, [version]);
+  return {account, setAccount, error, loaded, signedOut, retry};
+}
+
+/** An outage must not look like being signed out: only a 401 asks the user to sign in. */
+function AccountUnavailable({signedOut, error, retry, next}: {signedOut: boolean; error: string; retry: () => void; next: string}) {
+  const {t} = useI18n();
+  if (!signedOut) return <LoadFailed message={error} retry={retry}/>;
+  return <section className="max-w-md"><h1 className="text-3xl font-medium">{t("Your account")}</h1><p className="mt-6">{t("Sign in to see your account.")}</p>
+    <p className="mt-5 flex flex-wrap items-center gap-5"><Link href={authHref("login", next)} className="button-primary">{t("Sign in")}</Link><Link href={authHref("register", next)} className="underline">{t("Create account")}</Link></p></section>;
 }
 
 export function AccountPage({historyOnly = false, showAnalyses = false}: {historyOnly?: boolean; showAnalyses?: boolean}) {
   const {t} = useI18n();
-  const {account, setAccount, error, loaded} = useAccount();
+  const {account, setAccount, error, loaded, signedOut, retry} = useAccount();
   const router = useRouter();
   const [logoutError, setLogoutError] = useState("");
   if (!loaded) return <p>{t("Loading account…")}</p>;
-  if (!account) return <p>{t(error)} <Link href="/login" className="underline">{t("Sign in")}</Link></p>;
+  if (!account) return <AccountUnavailable signedOut={signedOut} error={error} retry={retry} next={historyOnly ? "/history" : "/account"}/>;
   return <section className="max-w-2xl">
     <h1 className="text-3xl font-medium">{historyOnly ? t("Analysis history") : t("Your account")}</h1>
     {!historyOnly && <>
@@ -153,9 +169,9 @@ function RedeemForm({onRedeemed}: {onRedeemed: (balance: number) => void}) {
 /** Standalone page kept for reuse; /redeem now redirects to the Account page's Credits section. */
 export function RedeemPage() {
   const {t} = useI18n();
-  const {account, setAccount, error, loaded} = useAccount();
+  const {account, setAccount, error, loaded, signedOut, retry} = useAccount();
   if (!loaded) return <p>{t("Loading account…")}</p>;
-  if (!account) return <p>{t(error)} <Link href="/login" className="underline">{t("Sign in")}</Link></p>;
+  if (!account) return <AccountUnavailable signedOut={signedOut} error={error} retry={retry} next="/account"/>;
   return <section className="max-w-md">
     <h1 className="text-3xl font-medium">{t("Redeem Code")}</h1>
     <p className="mt-5">{t("Balance:")} {account.wallet.balance} {t("Credits")}</p>
