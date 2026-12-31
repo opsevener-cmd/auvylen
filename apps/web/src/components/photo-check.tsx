@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import {useCallback, useEffect, useRef, useState} from "react";
-import {type Attempt, checkTimeout, failureMessage, mayHaveResult} from "@/lib/photo-check-attempt";
+import {type Attempt, failureMessage, mayHaveResult, request} from "@/lib/photo-check-attempt";
 import {z} from "zod";
 import type {PhotoCheckPhoto, PhotoCheckResult, PhotoCheckRoastLevel, PhotoCheckStatus} from "@auvylen/contracts";
 import {AccountError} from "@/lib/account-api";
@@ -72,7 +72,11 @@ export function PhotoCheck() {
   };
   // Choosing other photos or another roast level makes it a different check.
   const forget = () => {attempt.current = null; setLost(null);};
-  const send = ({key, body}: Attempt) => photoCheckRequest("/analyses", photoCheckResultSchema, body, {key, timeout: checkTimeout});
+  const begin = (body: object) => {
+    // Kept with its key so a lost response can be asked for again, byte for byte.
+    attempt.current = {key: crypto.randomUUID(), body};
+    return request(attempt.current);
+  };
   const finish = (checked: PhotoCheckResult) => {
     forget(); setResult(checked);
     setSelfConfirmed(false); // Confirmed again for every upload.
@@ -86,7 +90,7 @@ export function PhotoCheck() {
   const resume = async () => {
     if (!attempt.current || busy) return;
     setBusy(true); setError("");
-    try {finish(await send(attempt.current));} catch (failure) {failed(failure);} finally {setBusy(false);}
+    try {finish(await photoCheckRequest("/analyses", photoCheckResultSchema, ...request(attempt.current)));} catch (failure) {failed(failure);} finally {setBusy(false);}
   };
   const check = async () => {
     if (!selfConfirmed || busy) return;
@@ -95,10 +99,9 @@ export function PhotoCheck() {
       const photos = await Promise.all(selected.map(item => shrinkPhoto(item.file).catch(() => {
         throw new Error("One of these photos could not be opened. Use JPEG or PNG photos.");
       })));
-      // Kept with its key so a lost response can be asked for again, byte for byte.
-      const body = {photos, language: locale, self_and_adult_confirmed: selfConfirmed, roast: status.roast_available ? roast : "off"};
-      attempt.current = {key: crypto.randomUUID(), body};
-      finish(await send(attempt.current));
+      const checked = await photoCheckRequest("/analyses", photoCheckResultSchema,
+        ...begin({photos, language: locale, self_and_adult_confirmed: selfConfirmed, roast: status.roast_available ? roast : "off"}));
+      finish(checked);
     } catch (failure) {failed(failure);
     } finally {setBusy(false);}
   };

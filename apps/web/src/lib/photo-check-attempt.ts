@@ -4,7 +4,9 @@ import {photoCheckErrors} from "./photo-check-api";
 /** One photo check as sent. Repeating it with the same key and body never charges twice. */
 export type Attempt = {key: string; body: object};
 /** Long enough for the slowest check; after that the same attempt can be asked for again. */
-export const checkTimeout = 150_000;
+const checkTimeout = 150_000;
+/** Body and options for photoCheckRequest; the same attempt always gives the same request. */
+export const request = ({key, body}: Attempt) => [body, {key, timeout: checkTimeout}] as const;
 export const connectionLost = "The connection dropped before your result arrived. Your photos are still here, and the same check is never charged twice.";
 
 // The server answers these only when it holds no result for the attempt and charged nothing.
