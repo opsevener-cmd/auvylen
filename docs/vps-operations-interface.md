@@ -90,11 +90,11 @@ Only the custodian can check the exact plan bytes with the separate verifier.
 2. In the approved window, perform the existing backup and compatibility checks.
    From the reviewed root-only checkout, install the following. Substitute the
    path of the administrator-verified **active** production environment file
-   if it differs from the documented `/opt/auvylen-b/.env`. Avoid redirecting
+   if it differs from the documented `/opt/auvylen-b/.env.production`. Avoid redirecting
    Compose's expanded configuration to a working directory or to OrcaTerm.
 
    ```sh
-   install -o root -g root -m 0600 /opt/auvylen-b/.env /etc/auvylen-ops/production.env
+   install -o root -g root -m 0600 /opt/auvylen-b/.env.production /etc/auvylen-ops/production.env
    install -o root -g root -m 0600 /dev/null /etc/auvylen-ops/release.lock
    install -o root -g root -m 0600 docker-compose.prod.yml /etc/auvylen-ops/deploy.compose.yml
    install -o root -g root -m 0600 docker-compose.prod.yml /etc/auvylen-ops/rollback.compose.yml
