@@ -2,6 +2,9 @@
 
 ## Retention and registration
 
+See the [VPS operations interface](vps-operations-interface.md) for the root-installed
+SSH observation commands and the January 1 verification procedure.
+
 The 31 December 2026 production audit recorded the following UTC schedule and state.
 
 | Item | Last verified |

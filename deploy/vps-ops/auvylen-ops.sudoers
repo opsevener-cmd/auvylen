@@ -1,0 +1,2 @@
+Defaults!/usr/local/sbin/auvylen-ops env_reset
+auylen-ro ALL=(root) NOPASSWD: NOSETENV: /usr/local/sbin/auvylen-ops health, /usr/local/sbin/auvylen-ops retention, /usr/local/sbin/auvylen-ops models, /usr/local/sbin/auvylen-ops revision

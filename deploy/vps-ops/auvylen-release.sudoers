@@ -1,0 +1,1 @@
+auylen-ro ALL=(root) NOPASSWD: NOSETENV: /usr/local/sbin/auvylen-ops deploy, /usr/local/sbin/auvylen-ops rollback

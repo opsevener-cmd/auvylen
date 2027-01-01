@@ -4,8 +4,10 @@ import contextlib
 import hashlib
 import json
 import os
+import runpy
 from datetime import timedelta
 from io import BytesIO
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -686,3 +688,50 @@ def test_cleanup_finishes_interrupted_retirement_without_fallback(world):
     world.cleanup()
     assert not original.exists()
     assert world.open(pin).candidate == world.candidate
+
+
+@pytest.mark.integration
+def test_vps_observer_reports_expiry_and_registered_retention(world):
+    if world.engine.dialect.name != "postgresql":
+        pytest.skip("VPS activity probe uses PostgreSQL")
+    probe = runpy.run_path(
+        str(Path(__file__).resolve().parents[3] / "deploy" / "vps-ops" / "probe.py")
+    )
+    pin = world.retain()["candidate_seal_sha256"]
+    with world.sessions.begin() as session:
+        holdout = Study(
+            owner_id=session.get(Study, world.study_id).owner_id,
+            title="Test2-Holdout",
+            partition="holdout",
+            fixture_only=False,
+        )
+        session.add(holdout)
+        session.flush()
+        session.add(
+            StudyAudit(
+                study_id=holdout.id,
+                actor_ref="synthetic",
+                action=holdout_control.REGISTERED,
+                details={"candidate_manifest_sha256": pin},
+            )
+        )
+
+    def report():
+        with world.engine.connect() as connection:
+            connection.exec_driver_sql("SET TRANSACTION READ ONLY")
+            result, registered = probe["retention"](connection)
+        result.update(probe["check_candidate"](world.engine, world.settings, registered))
+        return result
+
+    before = report()
+    assert before["test1_sources"][0]["remaining"] == PHOTOS
+    assert before["v12_authorization_verified"] is True
+    world.expire()
+    after = report()
+    assert after["test1_sources"][0]["remaining"] == 0
+    assert after["test1_sources"][0]["deleted"] == PHOTOS
+    assert after["test1_pending_erasure"] == 0
+    assert after["v12_authorization_verified"] is True
+    assert any(row["action"] == AUTOMATIC_RETENTION for row in after["test1_audit"])
+    (world.store.root / seal.RENEWAL_READY).unlink()
+    assert report()["v12_authorization_verified"] is False

@@ -1,0 +1,347 @@
+#!/usr/bin/python3 -I
+"""Root-owned dispatcher for the Auvylen VPS. Accepts one literal operation."""
+
+import fcntl
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import syslog
+from datetime import UTC, datetime
+from pathlib import Path
+
+ROOT = Path("/etc/auvylen-ops")
+PROJECT = "auvylen-b"
+DOCKER = "/usr/bin/docker"
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", "LANG": "C.UTF-8"}
+SERVICES = ("api", "worker", "postgres", "redis", "web", "proxy")
+READ = ("health", "retention", "models", "revision")
+RELEASE = ("deploy", "rollback")
+IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
+CONTAINER_ID = re.compile(r"[0-9a-f]{64}")
+API_REFERENCE = re.compile(r"auvylen-api:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+
+
+class Refused(Exception):
+    pass
+
+
+def trusted_file(name):
+    path = ROOT / name
+    for part in (path, *path.parents):
+        info = part.lstat()
+        expected = stat.S_ISREG if part == path else stat.S_ISDIR
+        if info.st_uid != 0 or info.st_mode & 0o022 or not expected(info.st_mode):
+            raise Refused("Untrusted operations file or parent directory")
+    return path
+
+
+def run(args, *, payload=None, timeout=20):
+    process = subprocess.run(
+        args,
+        input=payload,
+        stdin=subprocess.DEVNULL if payload is None else None,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        check=False,
+        cwd="/",
+        env=ENV,
+        timeout=timeout,
+    )
+    if process.returncode:
+        raise Refused(f"{Path(args[0]).name} failed (exit {process.returncode})")
+    return process.stdout.decode().strip()
+
+
+def docker(*args, **kwargs):
+    return run([DOCKER, "--host", "unix:///var/run/docker.sock", *args], **kwargs)
+
+
+def container(service, *, running=True):
+    args = [
+        "ps",
+        "--no-trunc",
+        "--filter",
+        f"label=com.docker.compose.project={PROJECT}",
+        "--filter",
+        f"label=com.docker.compose.service={service}",
+        "--filter",
+        "label=com.docker.compose.oneoff=False",
+        "--format",
+        "{{.ID}}",
+    ]
+    if not running:
+        args.append("--all")
+    ids = docker(*args).splitlines()
+    if len(ids) != 1 or not CONTAINER_ID.fullmatch(ids[0]):
+        raise Refused(f"Expected exactly one {'running ' if running else ''}{service} container")
+    return ids[0]
+
+
+def inspect(container_id, selector):
+    return json.loads(
+        docker(
+            "inspect", "--type", "container", "--format", "{{json " + selector + "}}", container_id
+        )
+    )
+
+
+def probe(service, operation):
+    source = trusted_file("probe.py").read_bytes()
+    return json.loads(
+        docker(
+            "exec",
+            "-i",
+            container(service),
+            "/app/.venv/bin/python",
+            "-IB",
+            "-",
+            operation,
+            payload=source,
+            timeout=40,
+        )
+    )
+
+
+def health():
+    report = {}
+    for service in SERVICES:
+        try:
+            identifier = container(service, running=False)
+            # Extract only public status fields. Full inspect holds secrets.
+            state, health_state = json.loads(
+                docker(
+                    "inspect",
+                    "--type",
+                    "container",
+                    "--format",
+                    "[{{json .State.Status}},"
+                    "{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}}]",
+                    identifier,
+                )
+            )
+            report[service] = {
+                "state": state,
+                "health": health_state,
+                "image_id": inspect(identifier, ".Image"),
+            }
+        except Refused as exc:
+            report[service] = {"error": str(exc)}
+    return report
+
+
+def retention_report():
+    for units, properties in (
+        (
+            ("auvylen-prune.timer", "auvylen-records.timer"),
+            "Id,LoadState,ActiveState,NextElapseUSecRealtime,LastTriggerUSec",
+        ),
+        (
+            ("auvylen-prune.service", "auvylen-records.service"),
+            "Id,LoadState,Result,ExecMainStatus",
+        ),
+    ):
+        try:
+            print(
+                run(
+                    ["/usr/bin/systemctl", "--no-pager", "show", f"--property={properties}", *units]
+                ),
+                flush=True,
+            )
+        except (Refused, subprocess.TimeoutExpired):
+            print("Timer status unavailable", flush=True)
+    return probe("worker", "retention")
+
+
+def exact_revision(report, revision):
+    if report != {"database": [revision], "image": [revision]}:
+        raise Refused("Image and live database revision must match the approved revision")
+
+
+def private_mount(identifier):
+    mounts = json.loads(
+        docker(
+            "inspect",
+            "--type",
+            "container",
+            "--format",
+            '{{range .Mounts}}{{if eq .Destination "/var/lib/auvylen"}}'
+            "{{json .Name}}{{end}}{{end}}",
+            identifier,
+        )
+    )
+    if mounts != "auvylen-b_auvylen_private":
+        raise Refused("Unexpected application private volume")
+    return mounts
+
+
+def release(operation):
+    # Lock in a protected directory. Every approval is single-use, including failed attempts
+    # after it has been consumed. Renewing/replacing a ticket is a root administrator action.
+    state = trusted_file("release.lock")
+    with state.open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        ticket = trusted_file(f"{operation}.json")
+        approval = json.loads(ticket.read_bytes())
+        if set(approval) != {"expires_at", "from_api", "worker", "to_ref", "to_id", "revision"}:
+            raise Refused("Invalid release ticket fields")
+        expiry = datetime.fromisoformat(approval["expires_at"])
+        if not 0 < (expiry - datetime.now(UTC)).total_seconds() <= 3600:
+            raise Refused("Release ticket expired or more than one hour from expiry")
+        if not all(IMAGE_ID.fullmatch(approval[key]) for key in ("from_api", "worker", "to_id")):
+            raise Refused("Release ticket must pin all image IDs")
+        if not API_REFERENCE.fullmatch(approval["to_ref"]) or not re.fullmatch(
+            r"[0-9a-z_]{1,32}", approval["revision"]
+        ):
+            raise Refused("Invalid release image reference or revision")
+
+        worker = container("worker")
+        api = container("api", running=operation == "deploy")
+        if (
+            inspect(api, ".Image") != approval["from_api"]
+            or inspect(worker, ".Image") != approval["worker"]
+        ):
+            raise Refused("Running API or worker image differs from approval")
+        private_mount(api)
+        private_mount(worker)
+
+        def target_image():
+            return docker("image", "inspect", "--format", "{{.Id}}", approval["to_ref"])
+
+        if target_image() != approval["to_id"]:
+            raise Refused("Local API image tag differs from the approved immutable ID")
+        exact_revision(probe("worker", "revision"), approval["revision"])
+        if probe("worker", "retention").get("v12_authorization_verified") is not True:
+            raise Refused("V1.2 retention gate refused release")
+
+        config = trusted_file(f"{operation}.compose.yml")
+        env_file = trusted_file("production.env")
+        compose = (
+            "compose",
+            "--project-name",
+            PROJECT,
+            "--project-directory",
+            str(ROOT),
+            "--env-file",
+            str(env_file),
+            "-f",
+            str(config),
+        )
+        resolved = json.loads(docker(*compose, "config", "--format", "json"))
+        service = resolved["services"]["api"]
+        if service["image"] != approval["to_ref"]:
+            raise Refused("Compose API image differs from approval")
+        mounts = service["volumes"]
+        if (
+            len(mounts) != 1
+            or mounts[0]["type"] != "volume"
+            or mounts[0]["target"] != "/var/lib/auvylen"
+            or mounts[0].get("read_only", False)
+            or resolved["volumes"][mounts[0]["source"]]["name"] != private_mount(api)
+        ):
+            raise Refused("Compose API private mount differs from the live volume")
+        live_env = dict(item.split("=", 1) for item in inspect(api, ".Config.Env"))
+        if any(live_env.get(key) != value for key, value in service["environment"].items()):
+            raise Refused("Compose API environment differs from the live API")
+        if service.get("privileged") or service.get("entrypoint") or service.get("command"):
+            raise Refused("Unexpected API privilege or command override")
+        if operation == "deploy" and not all(probe("api", "models")["v1_hashes_match"].values()):
+            raise Refused("V1 model integrity check failed")
+        ticket.unlink()
+        syslog.syslog(syslog.LOG_NOTICE, f"auvylen-ops {operation} applying {approval['to_id']}")
+        # The one-off checks the target environment and graph without migrating or starting HTTP.
+        docker(
+            *compose,
+            "run",
+            "--rm",
+            "--no-deps",
+            "--pull",
+            "never",
+            "-T",
+            "--entrypoint",
+            "/app/.venv/bin/python",
+            "api",
+            "-m",
+            "aevyra_api.deployment_check",
+            timeout=120,
+        )
+        if datetime.now(UTC) >= expiry:
+            raise Refused("Release ticket expired during preflight")
+        if target_image() != approval["to_id"]:
+            raise Refused("API image tag changed during preflight")
+        if container("worker") != worker or container("api", running=False) != api:
+            raise Refused("Running containers changed during preflight")
+        docker(
+            *compose,
+            "up",
+            "-d",
+            "--no-build",
+            "--no-deps",
+            "--pull",
+            "never",
+            "--wait",
+            "--wait-timeout",
+            "60",
+            "api",
+            timeout=90,
+        )
+        api = container("api")
+        if container("worker") != worker or inspect(api, ".Image") != approval["to_id"]:
+            raise Refused("Post-release API image or running worker differs from approval")
+        private_mount(api)
+        exact_revision(probe("api", "revision"), approval["revision"])
+        if probe("worker", "retention").get("v12_authorization_verified") is not True:
+            raise Refused("Post-release V1.2 retention check failed")
+        if not all(probe("api", "models")["v1_hashes_match"].values()):
+            raise Refused("Post-release V1 model integrity check failed")
+        return {
+            "operation": operation,
+            "api_image": approval["to_id"],
+            "revision": approval["revision"],
+        }
+
+
+def main():
+    os.umask(0o077)
+    if os.geteuid() != 0 or len(sys.argv) != 2 or sys.argv[1] not in READ + RELEASE:
+        print(
+            "Choose one operation: health, retention, models, revision, deploy, rollback",
+            file=sys.stderr,
+        )
+        return 2
+    operation = sys.argv[1]
+    syslog.syslog(syslog.LOG_NOTICE, f"auvylen-ops {operation} requested")
+    try:
+        if operation == "health":
+            report = health()
+        elif operation == "revision":
+            report = {service: probe(service, operation) for service in ("worker", "api")}
+        elif operation == "models":
+            report = probe("api", operation)
+        elif operation == "retention":
+            report = retention_report()
+        else:
+            report = release(operation)
+        print(json.dumps(report, indent=2))
+        success = (
+            report.get("v12_authorization_verified") is True
+            if operation == "retention"
+            else all(report["v1_hashes_match"].values())
+            if operation == "models"
+            else True
+        )
+        syslog.syslog(syslog.LOG_NOTICE, f"auvylen-ops {operation} completed success={success}")
+        return 0 if success else 1
+    except (OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired, Refused) as exc:
+        syslog.syslog(syslog.LOG_WARNING, f"auvylen-ops {operation} failed ({type(exc).__name__})")
+        print(
+            str(exc) if isinstance(exc, Refused) else f"Operation failed ({type(exc).__name__})",
+            file=sys.stderr,
+        )
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
