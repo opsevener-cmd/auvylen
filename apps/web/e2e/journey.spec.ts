@@ -76,3 +76,28 @@ test("files that can't be used are named as left out, and cancelling keeps the s
   await input.setInputFiles([]);
   await expect(page.locator("#main li img")).toHaveCount(1);
 });
+
+test("research links appear on the Account page only for accounts with access", async ({page}, info) => {
+  await page.route("**/api/v1/account", route => route.fulfill({json: {user: {public_user_id: "usr_1", login_identifier: "someone", role: "user"}, wallet: {balance: 0, transactions: []}, analyses: []}}));
+  let authorized = false;
+  await page.route("**/api/v1/research/status", route => route.fulfill({json: {enabled: true, authorized, synthetic_available: false, providers: []}}));
+  const link = page.locator("#main").getByRole("link", {name: "Research workspace"});
+  const checked = page.waitForResponse("**/api/v1/research/status");
+  await page.goto("/account");
+  await checked;
+  await expect(page.getByText("Balance: 0 Credits")).toBeVisible();
+  await expect(link).toHaveCount(0);
+  authorized = true;
+  await page.reload();
+  await link.click();
+  await expect(page.getByRole("heading", {name: "Start small. Learn as you go."})).toBeVisible();
+  await expect(page.locator(".guide-list li")).toHaveCount(9);
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({width, height: 900});
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({path: info.outputPath(`research-${width}.png`), fullPage: true});
+  }
+  // The desktop menu fits on one line.
+  const tops = await page.getByRole("navigation", {name: "Main navigation"}).getByRole("link").evaluateAll(links => links.map(item => item.getBoundingClientRect().height));
+  expect(Math.max(...tops)).toBeLessThan(45);
+});

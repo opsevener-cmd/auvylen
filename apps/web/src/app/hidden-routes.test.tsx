@@ -6,6 +6,7 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {LanguageProvider} from "@/components/i18n/provider";
 import {SiteShell} from "@/components/site-shell";
 import {HomePage} from "@/components/home-page";
+import {ResearchPage} from "@/components/research-page";
 import {features} from "@/lib/features";
 
 vi.mock("next/navigation", async original => ({
@@ -25,7 +26,7 @@ const hiddenHrefs = ["/research/aesthetic", "/research/native-preview", "/analyz
 
 function shell(): string {
   const enabled = features();
-  return html(<SiteShell pilot={false} features={enabled}><HomePage syntheticAvailable={enabled.syntheticAnalysis}/></SiteShell>);
+  return html(<SiteShell pilot={false} features={enabled}><HomePage/></SiteShell>);
 }
 function html(node: ReactNode): string {
   return renderToStaticMarkup(<LanguageProvider initialLocale="en">{node}</LanguageProvider>);
@@ -55,12 +56,14 @@ describe("production hides unfinished features", () => {
     const markup = shell();
     const hrefs = [...markup.matchAll(/href="([^"]*)"/g)].map(match => match[1]);
     for (const href of hrefs) expect(hiddenHrefs.some(prefix => href.startsWith(prefix)), href).toBe(false);
-    expect(hrefs).toEqual(expect.arrayContaining(["/research/preferences", "/research/studies", "/research", "/account"]));
+    expect(hrefs).toEqual(expect.arrayContaining(["/photo-check", "/research/studies", "/account"]));
     expect(markup).not.toContain("unavailable in production");
   });
   it("development still shows the preview features", () => {
     vi.stubEnv("APP_ENV", "development");
     const markup = shell();
-    for (const href of ["/research/aesthetic", "/history", "/analyze"]) expect(markup).toContain(`href="${href}"`);
+    expect(markup).toContain('href="/history"');
+    const research = html(<ResearchPage showAesthetic={features().aesthetic}/>);
+    expect(research).toContain('href="/research/aesthetic"');
   });
 });

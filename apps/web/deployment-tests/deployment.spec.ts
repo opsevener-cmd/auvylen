@@ -34,7 +34,7 @@ test("production disables mock commercial functionality", async ({page, request}
 test("staging mock checkout persists a synthetic result through HTTPS", async ({page, request}) => {
   test.skip(process.env.AEVYRA_TEST_MODE === "production");
   await page.goto("/");
-  await page.getByRole("link", {name: /View development demo/}).click();
+  await page.goto("/analyze");
   await expect(page.getByRole("heading", {name: "Auvylen Analysis", exact: true})).toBeVisible();
   await expect(page.getByText("¥1.00", {exact: true})).toBeVisible();
   await page.getByRole("button", {name: "Create order"}).click();

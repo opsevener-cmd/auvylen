@@ -46,7 +46,7 @@ test("detects Chinese without hydration errors and persists switching without cl
   const response = await page.goto("/");
   expect(await response!.text()).toContain('lang="zh-CN"');
   await expect(page.getByRole("heading", {level: 1})).toContainText("探索属于你的审美");
-  await expect(page.locator(".guide-list li")).toHaveCount(9);
+  await expect(page.locator("#photo-check li")).toHaveCount(3);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({path: info.outputPath("home-zh-mobile.png"), fullPage: true});
   await page.getByRole("button", {name: "菜单", exact: true}).click();
