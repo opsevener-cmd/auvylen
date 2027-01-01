@@ -150,7 +150,7 @@ def retention_report():
                 ),
                 flush=True,
             )
-        except (Refused, subprocess.TimeoutExpired):
+        except (OSError, Refused, subprocess.TimeoutExpired):
             print("Timer status unavailable", flush=True)
     return probe("worker", "retention")
 
@@ -183,8 +183,11 @@ def release(operation):
     state = trusted_file("release.lock")
     with state.open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        ticket = trusted_file(f"{operation}.json")
-        approval = json.loads(ticket.read_bytes())
+        try:
+            ticket = trusted_file(f"{operation}.json")
+            approval = json.loads(ticket.read_bytes())
+        except FileNotFoundError as exc:
+            raise Refused("No administrator approval ticket for this operation") from exc
         if set(approval) != {"expires_at", "from_api", "worker", "to_ref", "to_id", "revision"}:
             raise Refused("Invalid release ticket fields")
         expiry = datetime.fromisoformat(approval["expires_at"])
@@ -242,9 +245,14 @@ def release(operation):
             or resolved["volumes"][mounts[0]["source"]]["name"] != private_mount(api)
         ):
             raise Refused("Compose API private mount differs from the live volume")
+        image_env = json.loads(
+            docker("image", "inspect", "--format", "{{json .Config.Env}}", approval["to_id"])
+        )
+        target_env = dict(item.split("=", 1) for item in (image_env or []))
+        target_env.update(service["environment"])
         live_env = dict(item.split("=", 1) for item in inspect(api, ".Config.Env"))
-        if any(live_env.get(key) != value for key, value in service["environment"].items()):
-            raise Refused("Compose API environment differs from the live API")
+        if target_env != live_env:
+            raise Refused("Target API environment differs from the live API")
         if service.get("privileged") or service.get("entrypoint") or service.get("command"):
             raise Refused("Unexpected API privilege or command override")
         if operation == "deploy" and not all(probe("api", "models")["v1_hashes_match"].values()):

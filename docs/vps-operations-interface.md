@@ -106,9 +106,11 @@ Only the custodian can check the exact plan bytes with the separate verifier.
    overrides in these files after review. Use a production Compose file with
    no `include`, `extends` or externally writable configuration. Review relative
    paths after relocating the file. The API must use the existing named private
-   volume, with no host bind mounts. The dispatcher compares the resolved API
+   volume, with no host bind mounts. The dispatcher compares the target image defaults plus resolved API
    environment with the running container and requires the existing private
-   volume. It cannot activate new environment flags. The administrator must
+   volume. Check any Docker-client proxy defaults before staging the release.
+   Effective proxy variables already used by the running API must be represented
+   in the reviewed Compose configuration so the equality check can verify them. It cannot activate new environment flags. The administrator must
    review image code and defaults for any behavior changes, including scoring and
    evaluation. Keep the production CLI configuration and plugins root-controlled.
    Coordinate all admin-side Compose and image changes with this release window.
@@ -179,3 +181,26 @@ Only the custodian can check the exact plan bytes with the separate verifier.
    Sudo records invocation and the dispatcher records the operation and applied
    image in the system log. The reviewed migration and backup runbook remains
    necessary for schema changes.
+
+## January 1 staging rehearsal
+
+The isolated Compose rehearsal used PostgreSQL 18, Redis 8, the API and retention
+worker from the PR #76 staging build, and two distinct staging API image IDs.
+Only the API images substituted hash pins for generated V1 fixture files. The
+observation and release rules were installed with real sudo in a disposable
+administrator container. The unprivileged account could run the four observation
+commands. Sudo denied extra arguments, a shell, direct Docker calls, environment
+preservation, and release commands before delegation. The account could neither
+write the launcher and its directories nor access the Docker socket.
+
+The release command refused missing, expired, reused and schema-incompatible
+tickets, as well as an environment mismatch. With a valid single-use ticket the
+target API reached healthy status. The running worker container and
+`0020_photo_check_request_key` database revision stayed the same. The actual
+worker then expired 60 generated Test1 sources. It wrote the scheduled-retention
+audit event, removed all 60 files and drained the erasure queue. The registered
+synthetic V1.2 candidate retained its independent authorization. A newly approved
+rollback restored the prior API image, with the same healthy worker, volume and
+schema, and the observer still verified V1.2. The isolated stack had no frontend,
+proxy or systemd. The two production systemd timer results were checked separately
+over SSH.

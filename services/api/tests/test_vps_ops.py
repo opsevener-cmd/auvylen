@@ -11,8 +11,9 @@ DISPATCHER = Path(__file__).resolve().parents[3] / "deploy" / "vps-ops" / "auvyl
 
 
 @pytest.mark.parametrize("operation", ["deploy", "rollback"])
-def test_release_consumes_approval_before_preflight_and_never_reuses_it(
-    operation, tmp_path, monkeypatch
+@pytest.mark.parametrize("lost_override", [False, True])
+def test_release_requires_exact_environment_and_single_use_approval(
+    operation, lost_override, tmp_path, monkeypatch
 ):
     dispatcher = runpy.run_path(str(DISPATCHER))
     release = dispatcher["release"]
@@ -39,6 +40,8 @@ def test_release_consumes_approval_before_preflight_and_never_reuses_it(
 
     def fake_docker(*args, **kwargs):
         if args[0] == "image":
+            if args[-1] == after:
+                return '["PATH=/app/.venv/bin:/usr/bin"]'
             return after
         if "config" in args:
             return json.dumps(
@@ -72,7 +75,10 @@ def test_release_consumes_approval_before_preflight_and_never_reuses_it(
 
     def fake_inspect(container, field):
         if field == ".Config.Env":
-            return ["APP_ENV=production"]
+            env = ["PATH=/app/.venv/bin:/usr/bin", "APP_ENV=production"]
+            if lost_override:
+                env.append("STUDY_HOLDOUT_REAL_EVALUATION_ENABLED=false")
+            return env
         if container == "worker":
             return worker
         return after if "replace" in actions else before
@@ -93,9 +99,16 @@ def test_release_consumes_approval_before_preflight_and_never_reuses_it(
     monkeypatch.setitem(scope, "docker", fake_docker)
     monkeypatch.setitem(scope, "probe", fake_probe)
 
+    if lost_override:
+        with pytest.raises(dispatcher["Refused"], match="Target API environment differs"):
+            release(operation)
+        assert ticket.exists()
+        assert not actions
+        return
+
     assert release(operation)["api_image"] == after
     assert actions == ["preflight", "replace"]
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(dispatcher["Refused"], match="No administrator approval ticket"):
         release(operation)
     assert actions == ["preflight", "replace"]
 
