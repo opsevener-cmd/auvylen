@@ -123,11 +123,14 @@ services:
   # Research jobs (personal model training/prediction, retention cleanup) run here, outside
   # HTTP requests. Opt in with --profile research; it exits unless RESEARCH_MODE=true.
   worker:
-    image: auvylen-api:${IMAGE_TAG:-local}
+    # Permit independent rollback of HTTP serving without replacing retention code.
+    image: auvylen-api:${WORKER_IMAGE_TAG:-${IMAGE_TAG:-local}}
     profiles: [research]
     environment:
       <<: *app-environment
       WORKER_QUEUE: cpu
+      # Collection and governance run in the API. Evaluation is an operator command.
+      STUDY_HOLDOUT_REAL_EVALUATION_ENABLED: "false"
     command: [python, -m, aevyra_api.research.worker]
     volumes: [auvylen_private:/var/lib/auvylen]
     healthcheck:

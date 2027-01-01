@@ -75,3 +75,7 @@ The helper does not register, approve or claim an attempt. A study can change
 after the check. Registration still enforces its own live checks. The private
 plan is outside worker cleanup. Remove it on withdrawal, expiry or when no
 longer needed, whichever comes first.
+
+For a registered retained candidate, use the [read-only registration check and
+staging procedure](v12-infrastructure-readiness.md). The verifier uses the
+existing plan and does not invoke the evaluation command.

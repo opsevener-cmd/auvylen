@@ -9,7 +9,9 @@ import numpy as np
 from aevyra_contracts import EngineMetadata
 from aevyra_inference import v12_candidate
 from aevyra_inference.engine import EngineRegistry
+from aevyra_inference.native import Array
 from aevyra_inference.photo_ridge import ClipVision
+from aevyra_inference.v12_predictor import V12Predictor
 from PIL import Image
 from sqlalchemy import Engine
 from sqlalchemy.exc import SQLAlchemyError
@@ -50,16 +52,14 @@ def probe(settings: Settings, engine: Engine, seal: str, expected: str) -> dict[
         buffer = BytesIO()
         Image.linear_gradient("L").resize(size).convert("RGB").save(buffer, format="PNG")
         images.append(buffer.getvalue())
-    vectors = []
-    for payload in images:
+
+    def authorized_embedding(payload: bytes) -> Array:
         store.open(seal, check_live=check)
-        vector = model.embedding(payload)
-        norm = np.linalg.norm(vector)
-        if not np.isfinite(norm) or norm <= 0:
-            raise ValueError("Invalid CLIP embedding")
-        vectors.append(vector / norm)
-    batch = candidate.predict(np.stack(vectors))
-    single = [candidate.predict(v[None, :])[0] for v in vectors]
+        return model.embedding(payload)
+
+    predictor = V12Predictor(authorized_embedding, candidate)
+    batch = predictor.predict_batch(images)
+    single = [predictor.predict(payload) for payload in images]
     if not np.isfinite(batch).all() or not np.allclose(batch, single, rtol=0, atol=1e-10):
         raise ValueError("Single and batch predictions differ")
     store.open(seal, check_live=check)
